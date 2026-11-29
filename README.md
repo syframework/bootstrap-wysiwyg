@@ -28,18 +28,19 @@ composer require sy/bootstrap-wysiwyg
 ### Assets
 
 Two files must be reachable from the public directory, at the path
-`Wysiwyg\Lib\EditorAssets::engine()` and `::plugins()` return (by default
-`/assets/js/wysiwyg.js` and `/assets/js/plugins`):
+`Wysiwyg\Lib\EditorAssets::engine()` and `::plugins()` return — by default
+`/assets/js/wysiwyg.js` and `/assets/js/plugins`:
 
-```bash
-cp vendor/sy/bootstrap-wysiwyg/assets/js/wysiwyg.js <public>/assets/js/wysiwyg.js
-cp -r vendor/sy/bootstrap-wysiwyg/assets/js/plugins <public>/assets/js/
+```
+vendor/sy/bootstrap-wysiwyg/assets/js/wysiwyg.js  →  <project>/assets/js/wysiwyg.js
+vendor/sy/bootstrap-wysiwyg/assets/js/plugins/    →  <project>/assets/js/plugins/
 ```
 
-A `sy/project 7.0.0` application does this itself: its Composer hooks
-(`Project\Composer\Installer::postPackages`) copy the assets of every installed
-`sy/*` plugin on `composer install`/`update`. An existing application that
-predates those hooks must copy them once, and again after every upgrade of this
+`@sy install` copies them (`sy/project` 8.0.0, `sy/bootstrap` ≥ 2.2, wired on
+`post-install-cmd` and `post-update-cmd`), refreshing a file only when the vendor copy is
+newer. That replaces both the manual copy and `Project\Composer\Installer::postPackages`,
+the per-package bridge dropped in `sy/project 7.0.1`: on a project older than that, run
+`composer sy install` after the `composer require`, and again after every upgrade of this
 package.
 
 When the engine asset is missing, the browser console reports
