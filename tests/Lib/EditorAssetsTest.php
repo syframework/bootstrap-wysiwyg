@@ -1,6 +1,7 @@
 <?php
 namespace Sy\Test\Lib;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Sy\Bootstrap\Wysiwyg\Lib\EditorAssets;
 
@@ -44,9 +45,8 @@ class EditorAssetsTest extends TestCase {
 	/**
 	 * Constants are global and tests/conf.php defines WEB_ROOT: both cases are
 	 * exercised in a child process that only loads the autoloader.
-	 *
-	 * @dataProvider missingWebRootProvider
 	 */
+	#[DataProvider('missingWebRootProvider')]
 	public function testMissingWebRootThrows($method) {
 		$this->assertSame('WEB_ROOT is not defined', $this->runIsolated(
 			'try { \\Sy\\Bootstrap\\Wysiwyg\\Lib\\EditorAssets::' . $method . '(); echo "NO-EXCEPTION"; }'
