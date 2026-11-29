@@ -110,8 +110,8 @@ start/stop buttons without creating a second editor.
 | `mode` | `inline\|classic` | `inline` | `CKEDITOR.inline()` or `CKEDITOR.replace()` |
 | `container` | bool | `true` | render the element, or attach to an existing one |
 | `editable` | bool | `true` | `false` renders the container with no scripts |
-| `content` | string | `''` | initial HTML, already sanitized |
-| `load-url` / `load-data` | string / array | `null` / `[]` | GET on start |
+| `content` | string | `''` | server-rendered snapshot, already sanitized; re-applied on start when no `load-url` |
+| `load-url` / `load-data` | string / array | `null` / `[]` | GET on start; authoritative source of the editable content |
 | `save-url` / `save-data` | string / array | `null` / `[]` | POST on save |
 | `csrf` / `csrf-url` / `csrf-refresh` | string / string / int | `null` / `null` / `0` | token handling |
 | `upload.{image,file}.{browse,upload,mode,window}` | — | `ajax`, 400×400 | upload dialog mapping |
@@ -148,12 +148,16 @@ before the POST.
 ## Engine lifecycle
 
 ```text
-start()   GET load-url (optional) -> CKEDITOR.inline|replace -> ready -> start
+start()   GET load-url (authoritative) or content snapshot -> CKEDITOR.inline|replace -> ready -> start
 save()    POST save-url {content, csrf, ...save-data} -> saved | error
 stop()    save when dirty, then restore and destroy -> stopped
 destroy() clears timers and listeners -> destroyed (idempotent)
 ```
 
+- `load-url` is authoritative: a failed, invalid or content-less load aborts
+  `start()`; the engine never falls back to the page DOM. Without `load-url`,
+  a non-empty `content` snapshot is re-applied before CKEditor starts, so
+  runtime-injected markup (ads, widgets) is never imported into the editor;
 - the body is always `content`, `csrf`, then `save-data`: the engine adds no
   `id`, business identity travels through `save-data`;
 - `lastSaved` is an object `{content: string}` or `null`, never a string, and

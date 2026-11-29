@@ -796,16 +796,45 @@
 
 			return loading.then(function (response) {
 				if (response) {
-					var data = response.data || {};
-					if (data.csrf) csrf = data.csrf;
-					if (data.status === 'ko') {
-						fail(response.status, messageOf(data), false, false);
+					var data = response.data || null;
+					if (data && data.csrf) csrf = data.csrf;
+
+					// `load-url` is authoritative: the editable content must
+					// come from the server, never from the page DOM. A failed
+					// or empty load must abort instead of silently editing a
+					// page that third-party scripts may have modified (ads).
+					if (!response.ok) {
+						fail(
+							response.status,
+							messageOf(data) || 'SyWysiwyg: content load failed',
+							!isFatal(response.status, data),
+							false
+						);
 						return instance;
 					}
-					var content = data.content !== undefined && data.content !== null
+					if (response.invalid) {
+						fail(response.status, 'Invalid JSON response', false, false);
+						return instance;
+					}
+					if (data && data.status === 'ko') {
+						fail(response.status, messageOf(data), !isFatal(response.status, data), false);
+						return instance;
+					}
+
+					var content = data && data.content !== undefined && data.content !== null
 						? data.content
-						: data.html;
-					if (typeof content === 'string') element.innerHTML = content;
+						: (data ? data.html : null);
+					if (typeof content !== 'string') {
+						fail(response.status, 'SyWysiwyg: load response has no content', false, false);
+						return instance;
+					}
+					element.innerHTML = content;
+				} else if (typeof opts.content === 'string' && opts.content !== '') {
+					// No loader: `content` is the server-rendered snapshot.
+					// Re-apply it so runtime DOM mutations (ads, widgets) are
+					// not imported into the editor. CMS passes its source
+					// through the DOM (content is empty), so it is untouched.
+					element.innerHTML = opts.content;
 				}
 
 				var renderedComponents = collectRenderedComponents(originalHtml);

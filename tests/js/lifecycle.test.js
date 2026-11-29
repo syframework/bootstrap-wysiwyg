@@ -23,7 +23,7 @@ afterEach(() => {
 
 describe('start', () => {
 	it('fires ready before start and captures the pre-load HTML', async () => {
-		const element = mount('article-content', '<p>page</p>');
+		const element = mount('article-content', '<p>page</p><ins class="adsbygoogle">ad</ins>');
 		const instance = createInstance(element, {
 			loadUrl: '/api/article',
 			loadData: {id: 1},
@@ -33,8 +33,95 @@ describe('start', () => {
 		await flush();
 
 		expect(events.events.map((event) => event.name).slice(0, 2)).toEqual(['ready', 'start']);
-		expect(events.of('start')[0].detail.originalHtml).toBe('<p>page</p>');
+		expect(events.of('start')[0].detail.originalHtml).toContain('adsbygoogle');
 		expect(element.innerHTML).toBe('<p>loaded</p>');
+		expect(window.CKEDITOR.instances['article-content'].getData()).toBe('<p>loaded</p>');
+	});
+
+	it('prefers the load-url source over the rendered snapshot', async () => {
+		const element = mount('article-content', '<p>page</p><ins class="adsbygoogle">ad</ins>');
+		const instance = createInstance(element, {
+			content: '<p>page-load snapshot</p>',
+			loadUrl: '/api/article',
+		}, {net: createNet({
+			get: () => ({ok: true, status: 200, data: {status: 'ok', content: '<p>database</p>'}}),
+		})});
+
+		await instance.start();
+		await flush();
+
+		expect(window.CKEDITOR.instances['article-content'].getData()).toBe('<p>database</p>');
+		expect(element.innerHTML).not.toContain('adsbygoogle');
+		expect(element.innerHTML).not.toContain('page-load snapshot');
+	});
+
+	it('never falls back to the page DOM when the load fails', async () => {
+		// Runtime scripts (Google Ads, for instance) may inject markup into the
+		// rendered article. A failed source load must not turn that markup into
+		// editable content: the editor stays closed.
+		const element = mount('article-content', '<p>article</p><ins class="adsbygoogle">ad</ins>');
+		const instance = createInstance(element, {
+			loadUrl: '/api/article',
+		}, {net: createNet({
+			get: () => ({ok: false, status: 500, data: {status: 'ko', message: 'Database error'}}),
+		})});
+
+		await instance.start();
+		await flush();
+
+		expect(instance.isStarted()).toBe(false);
+		expect(window.CKEDITOR.instances['article-content']).toBeUndefined();
+		expect(element.innerHTML).toContain('adsbygoogle');
+		expect(events.of('error')).toHaveLength(1);
+		expect(events.of('error')[0].detail.retryable).toBe(true);
+		expect(events.of('error')[0].detail.message).toBe('Database error');
+	});
+
+	it('keeps a 5xx HTML load retryable', async () => {
+		const element = mount('article-content', '<p>article</p><ins class="adsbygoogle">ad</ins>');
+		const instance = createInstance(element, {
+			loadUrl: '/api/article',
+		}, {net: createNet({
+			get: () => ({ok: false, status: 503, data: null, invalid: true}),
+		})});
+
+		await instance.start();
+		await flush();
+
+		expect(instance.isStarted()).toBe(false);
+		expect(events.of('error')[0].detail.retryable).toBe(true);
+		expect(events.of('error')[0].detail.message).toContain('load failed');
+	});
+
+	it('refuses a successful load response without content', async () => {
+		const element = mount('article-content', '<p>article</p><ins class="adsbygoogle">ad</ins>');
+		const instance = createInstance(element, {
+			loadUrl: '/api/article',
+		}, {net: createNet({
+			get: () => ({ok: true, status: 200, data: {status: 'ok'}}),
+		})});
+
+		await instance.start();
+		await flush();
+
+		expect(instance.isStarted()).toBe(false);
+		expect(window.CKEDITOR.instances['article-content']).toBeUndefined();
+		expect(events.of('error')[0].detail.retryable).toBe(false);
+		expect(events.of('error')[0].detail.message).toContain('no content');
+	});
+
+	it('uses the server snapshot instead of the page DOM when there is no load-url', async () => {
+		const element = mount('article-content', '<p>article</p><ins class="adsbygoogle">ad</ins>');
+		const instance = createInstance(element, {
+			content: '<p>server snapshot</p>',
+		}, {net: createNet({})});
+
+		await instance.start();
+		await flush();
+
+		const editor = window.CKEDITOR.instances['article-content'];
+		expect(editor.getData()).toBe('<p>server snapshot</p>');
+		expect(element.innerHTML).not.toContain('adsbygoogle');
 	});
 
 	it('adopts the csrf returned by the load request', async () => {
