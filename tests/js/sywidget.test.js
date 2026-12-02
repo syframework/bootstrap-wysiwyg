@@ -41,6 +41,14 @@ function boot() {
 
 function fakeEditor() {
 	const editor = {
+		listeners: {},
+		on(name, handler, target, data, priority) {
+			(this.listeners[name] = this.listeners[name] || []).push({handler, priority});
+			return this;
+		},
+		fire(name, evt) {
+			(this.listeners[name] || []).forEach((listener) => listener.handler(evt));
+		},
 		widgets: {
 			definitions: {},
 			add(name, definition) {
@@ -159,5 +167,79 @@ describe('sywidget — downcast', () => {
 
 		expect(result.attributes).toEqual({'data-sylock': 'html', href: '/c'});
 		expect(result.html).toBe('<p>frozen</p>');
+	});
+});
+
+describe('sywidget — ACF', () => {
+	beforeEach(() => {
+		delete window.CKEDITOR;
+	});
+
+	it('shields the locked blocks between the parser and the filter', () => {
+		const plugins = boot();
+		const editor = fakeEditor();
+		plugins.sywidget.init(editor);
+
+		// The parser runs at 5, the ACF at 6: anywhere else is too late (the
+		// custom markup is already unwrapped) or too early (no fragment yet).
+		expect(editor.listeners.toHtml[0].priority).toBe(5.5);
+		expect(editor.listeners.toDataFormat[0].priority).toBe(12);
+	});
+
+	it('exempts only the locked elements from the filter', () => {
+		const plugins = boot();
+		const editor = fakeEditor();
+		plugins.sywidget.init(editor);
+
+		const lockedElement = parserElement({'data-sylock': ''});
+		const freeElement = parserElement({class: 'x'});
+		const fragment = {
+			forEach(callback) {
+				[lockedElement, freeElement].forEach(callback);
+			},
+		};
+
+		editor.listeners.toHtml[0].handler({data: {dataValue: fragment}});
+
+		expect(lockedElement.attributes['data-cke-filter']).toBe('off');
+		expect(freeElement.attributes['data-cke-filter']).toBeUndefined();
+	});
+
+	it('never snapshots the filter marker', () => {
+		const element = parserElement({'data-sylock': 'attributes', 'data-cke-filter': 'off', href: '/a'});
+		const data = {};
+
+		definition().upcast(element, data);
+
+		expect(JSON.parse(element.attributes['data-sylock-attributes'])).toEqual({
+			'data-sylock': 'attributes',
+			href: '/a',
+		});
+	});
+
+	it('never stores the filter marker with a frozen block', () => {
+		const element = parserElement({'data-sylock': 'html', 'data-cke-filter': 'off'});
+		const data = {};
+
+		definition().upcast(element, data);
+
+		expect(data.attributes).toEqual({'data-sylock': 'html'});
+	});
+
+	it('strips the filter marker from a nested locked block on output', () => {
+		const plugins = boot();
+		const editor = fakeEditor();
+		plugins.sywidget.init(editor);
+
+		const element = parserElement({'data-sylock': '', 'data-cke-filter': 'off'});
+		const fragment = {
+			forEach(callback) {
+				[element].forEach(callback);
+			},
+		};
+
+		editor.listeners.toDataFormat[0].handler({data: {dataValue: fragment}});
+
+		expect(element.attributes['data-cke-filter']).toBeUndefined();
 	});
 });
