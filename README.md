@@ -370,8 +370,15 @@ Two consumer plugins ship with the engine and are activated by listing them in
 - `assets/js/plugins/sywidget.js` — preserves `data-sylock` markup. With
   `data-sylock="attributes"` the widget snapshots the element attributes into
   `data-sylock-attributes` while editing and restores them on downcast, so the
-  editor cannot rewrite attributes the consumer owns (links, form actions). The
-  engine never interprets `data-sylock` itself.
+  editor cannot rewrite attributes the consumer owns (links, form actions). Any
+  other value freezes the block: its html and attributes are captured on upcast
+  and restored on downcast. A locked block also keeps its **markup**: the plugin
+  sets `data-cke-filter="off"` between the parser (`toHtml` priority 5) and the
+  ACF (priority 6), so elements outside `CKEDITOR.dtd` (`<sl-include>`, a web
+  component, any custom wrapper) are not unwrapped before the widget can
+  snapshot them — without it, a restricted `allowed-content` emptied the block.
+  `data-cke-filter` is an editing artefact, stripped on output. The engine never
+  interprets `data-sylock` itself.
 
 `translations`, `translate-url`, `translate-lang` and `translate-labels` are
 copied into `editor.config` by `buildConfig()` (a value the consumer already set
