@@ -31,6 +31,7 @@ export function installCkeditor() {
 	const calls = [];
 	const externalPlugins = [];
 	const instances = {};
+	const templates = [];
 
 	function createEditor(method, id, config) {
 		const element = document.getElementById(id);
@@ -133,6 +134,9 @@ export function installCkeditor() {
 	window.CKEDITOR = {
 		dtd: clone(DTD),
 		instances,
+		addTemplates(name, definition) {
+			templates.push({name, definition});
+		},
 		plugins: {
 			addExternal(name, path) {
 				externalPlugins.push({name, path});
@@ -146,11 +150,13 @@ export function installCkeditor() {
 		},
 		__calls: calls,
 		__externalPlugins: externalPlugins,
+		__templates: templates,
 		// Restore the shared dtd between tests: `applyPreserveEmpty` mutates it.
 		__reset() {
 			this.dtd = clone(DTD);
 			calls.length = 0;
 			externalPlugins.length = 0;
+			templates.length = 0;
 			Object.keys(instances).forEach((key) => delete instances[key]);
 		},
 	};

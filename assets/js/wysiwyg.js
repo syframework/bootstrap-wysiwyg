@@ -73,6 +73,7 @@
 		normalizeEmptyBlocks: true,
 		templates: null,
 		templatesFiles: [],
+		templatesJson: [],
 		extraPlugins: [],
 		removePlugins: [],
 		imageClass: '',
@@ -298,6 +299,7 @@
 		// `container`/`editable` are PHP-side decisions; the engine only reads
 		// them for diagnostics, so no coercion is needed here.
 		options.templatesFiles = toList(options.templatesFiles);
+		options.templatesJson = toList(options.templatesJson);
 		options.extraPlugins = toList(options.extraPlugins);
 		options.removePlugins = toList(options.removePlugins);
 		options.preserveEmpty = toList(options.preserveEmpty);
@@ -468,6 +470,31 @@
 		return match ? match[1] : '';
 	})();
 
+	/**
+	 * Register neutral template lists with CKEditor (`addTemplates`).
+	 *
+	 * CKEditor keeps one `imagesPath` per definition and expects `image` to be
+	 * a file name relative to it, which is exactly the neutral shape.
+	 */
+	function registerTemplates(lists) {
+		if (!lists || lists.length === 0) return;
+		var editor = ckeditor();
+		if (typeof editor.addTemplates !== 'function') return;
+		lists.forEach(function (list) {
+			editor.addTemplates(list.name, {
+				imagesPath: list.imagesPath,
+				templates: list.templates.map(function (item) {
+					return {
+						title: item.title,
+						image: item.image,
+						description: item.description,
+						html: item.content
+					};
+				})
+			});
+		});
+	}
+
 	/** D8/V17: activate `sy*` plugins, from files shipped with the engine. */
 	function registerPlugins(options) {
 		// `sycomponent` only enters extraPlugins when components are enabled;
@@ -623,10 +650,11 @@
 
 		available: function () { return !!global.CKEDITOR; },
 
-		/** D19 bis (dtd) and D8/V17 (sy* plugins): before `inline()`/`replace()`. */
-		prepare: function (options) {
+		/** D19 bis (dtd), D8/V17 (sy* plugins) and templates: before init. */
+		prepare: function (options, context) {
 			applyPreserveEmpty(options);
 			registerPlugins(options);
+			registerTemplates(context && context.templates);
 		},
 
 		/** Full CKEditor configuration, plugin contract included. */
@@ -642,6 +670,10 @@
 			}
 			if (Object.keys(context.componentSlots).length > 0) config.syComponentSlots = context.componentSlots;
 			if (Object.keys(context.renderedComponents).length > 0) config.syRenderedComponents = context.renderedComponents;
+			// A consumer that names its templates keeps the last word.
+			if (config.templates === undefined && context.templates.length > 0) {
+				config.templates = context.templates.map(function (list) { return list.name; }).join(',');
+			}
 			return config;
 		},
 
@@ -671,6 +703,88 @@
 			if (DRIVERS[names[i]].available()) return DRIVERS[names[i]];
 		}
 		return ckeditorDriver;
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Neutral template lists (Lot 1.3)
+	 *
+	 * A `templates-json` file is editor agnostic:
+	 *
+	 *   {
+	 *     "name": "bootstrap-article",
+	 *     "imagesPath": "img/",
+	 *     "templates": [
+	 *       {"title": "...", "description": "...", "image": "x.gif",
+	 *        "content": "<h1>...</h1>"}
+	 *     ]
+	 *   }
+	 *
+	 * `imagesPath` is resolved against the file URL, `image` stays a file name
+	 * relative to it, and every entry needs a `title` and a `content`: the
+	 * engine owns the format, each driver maps it to its library.
+	 * ------------------------------------------------------------------ */
+
+	function baseOrigin() {
+		return global.location && global.location.origin ? global.location.origin : 'http://localhost';
+	}
+
+	/** Absolute URL of `value` resolved against `base`; `value` on failure. */
+	function absoluteUrl(value, base) {
+		try {
+			return new URL(value, new URL(base, baseOrigin())).href;
+		} catch (error) {
+			return value;
+		}
+	}
+
+	/** Normalize one neutral list; `null` when nothing usable is left. */
+	function normalizeTemplateList(data, url) {
+		if (!isPlainObject(data) || !Array.isArray(data.templates)) return null;
+
+		var images = typeof data.imagesPath === 'string' ? data.imagesPath : '';
+		if (images !== '' && images.charAt(images.length - 1) !== '/') images += '/';
+		var imagesPath = images === '' ? '' : absoluteUrl(images, url);
+
+		var templates = [];
+		data.templates.forEach(function (item) {
+			if (!isPlainObject(item)) return;
+			if (typeof item.title !== 'string' || item.title === '') return;
+			if (typeof item.content !== 'string' || item.content === '') return;
+			templates.push({
+				title: item.title,
+				description: typeof item.description === 'string' ? item.description : '',
+				image: typeof item.image === 'string' && imagesPath !== '' ? item.image : '',
+				content: item.content
+			});
+		});
+		if (templates.length === 0) return null;
+
+		var name = typeof data.name === 'string' && data.name !== ''
+			? data.name
+			: String(url).split('/').pop().replace(/\.json$/i, '');
+
+		return {name: name, imagesPath: imagesPath, templates: templates};
+	}
+
+	/**
+	 * Load every `templates-json` URL before the editor mounts.
+	 *
+	 * A template list belongs to the configuration: it must be registered
+	 * before `inline()`/`replace()`. A file that fails to load is skipped (a
+	 * broken list must not prevent editing) and the editor opens without it.
+	 */
+	function loadTemplates(transport, options) {
+		if (options.templatesJson.length === 0) return Promise.resolve([]);
+		return Promise.all(options.templatesJson.map(function (url) {
+			return transport.getJson(url, {}, options.request).then(function (response) {
+				if (!response || response.invalid || !response.ok) return null;
+				return normalizeTemplateList(response.data, url);
+			}).catch(function () {
+				return null;
+			});
+		})).then(function (lists) {
+			return lists.filter(Boolean);
+		});
 	}
 
 	/* ---------------------------------------------------------------------
@@ -1044,30 +1158,37 @@
 					});
 				}
 				var componentSlots = collectComponentSlots(element, renderedComponents);
-				driver.prepare(opts);
 
-				var config = driver.config(opts, {
-					componentSlots: componentSlots,
-					renderedComponents: renderedComponents
-				});
-				editorConfig = config;
+				// Template lists load before the driver prepares: a template
+				// belongs to the configuration, not to the content.
+				return loadTemplates(transport, opts).then(function (templates) {
+					var context = {
+						componentSlots: componentSlots,
+						renderedComponents: renderedComponents,
+						templates: templates
+					};
+					driver.prepare(opts, context);
 
-				enableInlineEditing();
-				adapter = driver.mount(element, id, opts, config);
+					var config = driver.config(opts, context);
+					editorConfig = config;
 
-				if (!adapter) {
-					restoreInlineEditing();
-					fail(0, 'SyWysiwyg: ' + (driver.label || driver.name) + ' returned no instance', false, false);
-					return instance;
-				}
+					enableInlineEditing();
+					adapter = driver.mount(element, id, opts, config);
 
-				// Subscribe before the instance is ready: a driver may fire
-				// `change` while it initializes.
-				bindEditorEvents();
+					if (!adapter) {
+						restoreInlineEditing();
+						fail(0, 'SyWysiwyg: ' + (driver.label || driver.name) + ' returned no instance', false, false);
+						return instance;
+					}
 
-				return adapter.ready.then(function () {
-					onInstanceReady();
-					return instance;
+					// Subscribe before the instance is ready: a driver may
+					// fire `change` while it initializes.
+					bindEditorEvents();
+
+					return adapter.ready.then(function () {
+						onInstanceReady();
+						return instance;
+					});
 				});
 			}).catch(function (error) {
 				if (!adapter) restoreInlineEditing();

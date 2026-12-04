@@ -45,6 +45,7 @@ class ConfigTest extends TestCase {
 		$this->assertTrue($config['normalizeEmptyBlocks']);
 		$this->assertNull($config['templates']);
 		$this->assertSame([], $config['templatesFiles']);
+		$this->assertSame([], $config['templatesJson']);
 		$this->assertSame([], $config['extraPlugins']);
 		$this->assertSame([], $config['removePlugins']);
 		$this->assertSame('', $config['imageClass']);
@@ -71,6 +72,35 @@ class ConfigTest extends TestCase {
 		$this->assertSame('img-fluid', $config['imageClass']);
 		$this->assertTrue($config['imageStripStyle']);
 		$this->assertTrue($config['blocksIndent']);
+	}
+
+	/**
+	 * Lot 1.3: the neutral template list is a plain URL, independent of the
+	 * editor assets root, with `{LANG}` substituted like `templates-files`.
+	 */
+	public function testTemplatesJsonIsAListOfUrls() {
+		$config = Config::resolve($this->options([
+			'templates-json' => ['/assets/wysiwyg/templates/article/{LANG}.json'],
+		]))->toArray();
+
+		// tests/conf.php defines LANG = 'fr'.
+		$this->assertSame(['/assets/wysiwyg/templates/article/fr.json'], $config['templatesJson']);
+	}
+
+	public function testTemplatesJsonDoesNotRequireTheEditorRoot() {
+		$config = Config::resolve([
+			'element-id' => 'article-content',
+			'assets'     => ['engine' => '/assets/js/wysiwyg.js', 'ckeditor-js' => '/ckeditor.js'],
+			'templates-json' => ['/assets/wysiwyg/templates/article/fr.json'],
+		])->toArray();
+
+		$this->assertSame('/assets/wysiwyg/templates/article/fr.json', $config['templatesJson'][0]);
+	}
+
+	public function testTemplatesJsonMustBeAListOfStrings() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('templates-json');
+		Config::resolve($this->options(['templates-json' => ['a' => '/x.json']]));
 	}
 
 	public function testImageClassMustBeAString() {

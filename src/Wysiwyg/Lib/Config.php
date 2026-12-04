@@ -92,6 +92,7 @@ class Config {
 			'normalizeEmptyBlocks' => self::bool($raw, 'normalize-empty-blocks', true),
 			'templates'            => $templates,
 			'templatesFiles'       => $templatesFiles,
+			'templatesJson'        => self::templatesJson($raw),
 			'extraPlugins'         => self::stringList($raw, 'extra-plugins', []),
 			'removePlugins'        => self::stringList($raw, 'remove-plugins', []),
 
@@ -113,6 +114,25 @@ class Config {
 			'autosave'        => self::autosave($raw),
 			'assets'          => $assets,
 		]);
+	}
+
+	/**
+	 * Neutral template lists (`templates-json`).
+	 *
+	 * `{LANG}` is substituted like in `templates-files`; the driver resolves
+	 * every relative URL against the JSON file itself, so a project never has
+	 * to bake its asset root into the templates.
+	 *
+	 * @param array $raw
+	 * @return string[]
+	 */
+	private static function templatesJson(array $raw) {
+		$files = self::stringList($raw, 'templates-json', []);
+		$lang = defined('LANG') ? LANG : '';
+		foreach ($files as $i => $file) {
+			$files[$i] = str_replace('{LANG}', $lang, $file);
+		}
+		return $files;
 	}
 
 	/**

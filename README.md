@@ -119,7 +119,8 @@ start/stop buttons without creating a second editor.
 | `allowed-content` | `null\|true\|array` | `null` | ACF; `['@dtd' => true]` resolves to `CKEDITOR.dtd` |
 | `preserve-empty` | string[] | `['span','i']` | `CKEDITOR.dtd.$removeEmpty` |
 | `normalize-empty-blocks` | bool | `true` | drop empty `<p>` from the payload |
-| `templates` / `templates-files` | string / string[] | `null` / `[]` | `{LANG}` and `{CKEDITOR_ROOT}` are substituted by PHP |
+| `templates` / `templates-files` | string / string[] | `null` / `[]` | CKEditor-specific; `{LANG}` and `{CKEDITOR_ROOT}` are substituted by PHP |
+| `templates-json` | string[] | `[]` | neutral template lists, loaded by the engine before the editor mounts (see §Templates); `{LANG}` is substituted by PHP |
 | `extra-plugins` / `remove-plugins` | string[] | `[]` | union with `config` |
 | `image-class` | string | `''` | class added to every `<img>`, at insertion and on serialization (e.g. `img-fluid`) |
 | `image-strip-style` | bool | `false` | drop the inline `style` of an inserted `<img>` (width/height baked by the dialog) |
@@ -194,6 +195,40 @@ wiring keeps working unchanged.
 
 Presentation options (`image-class`, `image-strip-style`, `blocks-indent`) are
 applied by the driver, so a consumer never repeats that plumbing.
+
+### Templates
+
+`templates-json` takes URLs of neutral lists — no `CKEDITOR.addTemplates()`, no
+asset root baked in:
+
+```json
+{
+	"name": "bootstrap-article",
+	"imagesPath": "img/",
+	"templates": [
+		{
+			"title": "Article exemple",
+			"description": "Structure standard d'un article.",
+			"image": "article.gif",
+			"content": "<h1>Title 1</h1>"
+		}
+	]
+}
+```
+
+- `imagesPath` is resolved against the file URL, `image` stays a file name
+  relative to it; a consumer never writes `window.SY_CKEDITOR_ROOT`;
+- `name` defaults to the file name without `.json`;
+- every entry needs a `title` and a `content`, otherwise it is skipped;
+- the lists are fetched before the editor mounts (a template is configuration,
+  not content) and `config.templates` is filled from their names unless the
+  consumer names its own templates;
+- a file that fails to load is skipped: a broken list never prevents editing.
+
+`EditorAssets::templates()` returns the conventional root,
+`<web>/assets/wysiwyg/templates`, which `@sy install` copies with the other
+assets. The CKEditor driver maps each list to `CKEDITOR.addTemplates()`; the
+HugeRTE driver will map the same files to its `templates` option.
 
 ## CKEditor backend
 

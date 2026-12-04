@@ -38,6 +38,10 @@ class EditorAssetsTest extends TestCase {
 		$this->assertSame('/webroot/assets/ckeditor', EditorAssets::root());
 	}
 
+	public function testTemplatesDefaultsToWebRoot() {
+		$this->assertSame('/webroot/assets/wysiwyg/templates', EditorAssets::templates());
+	}
+
 	public function testPluginsDefaultsToWebRoot() {
 		$this->assertSame('/webroot/assets/js/plugins', EditorAssets::plugins());
 	}
@@ -56,9 +60,10 @@ class EditorAssetsTest extends TestCase {
 
 	public static function missingWebRootProvider() {
 		return [
-			'engine'  => ['engine'],
-			'root'    => ['root'],
-			'plugins' => ['plugins'],
+			'engine'    => ['engine'],
+			'root'      => ['root'],
+			'plugins'   => ['plugins'],
+			'templates' => ['templates'],
 		];
 	}
 

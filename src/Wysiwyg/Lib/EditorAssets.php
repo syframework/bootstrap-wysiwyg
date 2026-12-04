@@ -45,6 +45,21 @@ class EditorAssets {
 	}
 
 	/**
+	 * Neutral template root (`templates-json` lists and their images).
+	 *
+	 * `@sy install` copies a package `assets/` directory under `<web>/assets`,
+	 * so the neutral root is `/assets/wysiwyg/templates` — independent of the
+	 * editor: a driver resolves the JSON `imagesPath` against the file URL.
+	 *
+	 * @return string
+	 */
+	public static function templates() {
+		if (defined('WYSIWYG_TEMPLATES')) return WYSIWYG_TEMPLATES;
+		self::requireWebRoot();
+		return WEB_ROOT . '/assets/wysiwyg/templates';
+	}
+
+	/**
 	 * Version stamp of the engine assets.
 	 *
 	 * `Wysiwyg\Editor` loads the engine with `?v=<stamp>` and the engine

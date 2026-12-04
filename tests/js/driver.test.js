@@ -90,8 +90,9 @@ describe('mount', () => {
 		await flush();
 
 		const context = fake.calls.config[0].context;
-		expect(Object.keys(context)).toEqual(['componentSlots', 'renderedComponents']);
+		expect(Object.keys(context)).toEqual(['componentSlots', 'renderedComponents', 'templates']);
 		expect(context.componentSlots).toHaveProperty(['Map\na=1']);
+		expect(context.templates).toEqual([]);
 	});
 
 	it('reports a driver that returns no instance, and restores the element', async () => {
