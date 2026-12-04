@@ -75,6 +75,9 @@
 		templatesFiles: [],
 		extraPlugins: [],
 		removePlugins: [],
+		imageClass: '',
+		imageStripStyle: false,
+		blocksIndent: false,
 		components: {
 			enabled: false,
 			allowlist: [],
@@ -484,6 +487,193 @@
 	}
 
 	/* ---------------------------------------------------------------------
+	 * Editor drivers
+	 *
+	 * The engine owns the lifecycle; a driver owns one editor library. The
+	 * seam is deliberately narrow: `prepare()` may mutate the library global
+	 * state, `config()` builds the library configuration, `mount()` returns an
+	 * adapter. Everything else — network, CSRF, dirty state, autosave,
+	 * `wysiwyg:*` events — is driver agnostic, so the HugeRTE migration only
+	 * adds a driver here.
+	 *
+	 * Adapter contract, implemented by every driver:
+	 *   name                 driver name, used in error messages
+	 *   raw                  the library instance published in `wysiwyg:*`
+	 *                        details (consumers rely on it, e.g. Iframe.js)
+	 *   ready                promise resolved once the instance is usable
+	 *   config               the live configuration object the plugins read
+	 *   getData(), setData(html), destroy()
+	 *   isDirty(), resetDirty()
+	 *   onChange(cb), onBlur(cb), onDialogClose(cb)
+	 * ------------------------------------------------------------------ */
+
+	/** Dialog names whose closing triggers `autosave.onDialogClose` (D6 bis). */
+	var CODE_DIALOGS = {sourcedialog: true, code: true};
+
+	/**
+	 * Presentation options, applied by the driver so a consumer never has to
+	 * reach into `editor.dataProcessor` from its `wysiwyg:ready` handler:
+	 *
+	 *   - `blocks-indent`     pretty-print `p` / `div` (indent + line breaks);
+	 *   - `image-class`       add this class to every `<img>`, both in the
+	 *                         editable DOM at insertion and in `getData()`;
+	 *   - `image-strip-style` drop the inline `style` an inserted `<img>`
+	 *                         carries (width/height baked by the dialog).
+	 *
+	 * The serialization filter runs on `getData()`; `insertElement` keeps the
+	 * editing view identical to what will be saved.
+	 */
+	function applyPresentation(editor, options) {
+		var processor = editor && editor.dataProcessor;
+		if (!processor) return;
+
+		if (options.blocksIndent && processor.writer) {
+			['p', 'div'].forEach(function (tag) {
+				processor.writer.setRules(tag, {
+					indent: true,
+					breakBeforeOpen: true,
+					breakAfterOpen: true,
+					breakBeforeClose: true,
+					breakAfterClose: true
+				});
+			});
+		}
+
+		var imageClass = options.imageClass;
+		var stripStyle = options.imageStripStyle;
+		if ((!imageClass && !stripStyle) || !processor.htmlFilter) return;
+
+		processor.htmlFilter.addRules({
+			elements: {
+				img: function (element) {
+					if (imageClass) element.addClass(imageClass);
+					if (stripStyle) element.attributes.style = '';
+				}
+			}
+		});
+
+		editor.on('insertElement', function (event) {
+			var element = event && event.data;
+			if (!element || typeof element.getName !== 'function' || element.getName() !== 'img') return;
+			if (imageClass) element.addClass(imageClass);
+			if (stripStyle) element.setAttribute('style', '');
+		});
+	}
+
+	/** Adapter for a CKEditor 4 instance (`inline` or `replace`). */
+	function ckeditorAdapter(editor) {
+		var adapter = {
+			name: 'ckeditor',
+			raw: editor,
+			config: editor.config,
+			ready: null,
+			getData: function () { return editor.getData(); },
+			setData: function (html) {
+				if (typeof editor.setData === 'function') editor.setData(html);
+			},
+			destroy: function () {
+				try {
+					editor.destroy();
+				} catch (error) {
+					// destroy() is idempotent by contract.
+				}
+			},
+			isDirty: function () {
+				return typeof editor.checkDirty === 'function' ? !!editor.checkDirty() : false;
+			},
+			resetDirty: function () {
+				if (typeof editor.resetDirty === 'function') editor.resetDirty();
+			},
+			onChange: function (cb) { editor.on('change', cb); },
+			onBlur: function (cb) { editor.on('blur', cb); },
+			/** Reports every dialog closure; the engine applies the policy. */
+			onDialogClose: function (cb) {
+				editor.on('dialogShow', function (event) {
+					var dialog = event && event.data;
+					if (!dialog || typeof dialog.on !== 'function') return;
+					dialog.on('hide', function () {
+						cb(typeof dialog.getName === 'function' ? dialog.getName() : '', dialog);
+					});
+				});
+			}
+		};
+
+		adapter.ready = new Promise(function (resolve) {
+			var done = false;
+			var handler = function () {
+				if (done) return;
+				done = true;
+				resolve(adapter);
+			};
+			if (typeof editor.once === 'function') {
+				editor.once('instanceReady', handler);
+				// A stub or a fast instance may already be ready.
+				if (editor.status === 'ready') handler();
+			} else {
+				editor.on('instanceReady', handler);
+			}
+		});
+
+		return adapter;
+	}
+
+	var ckeditorDriver = {
+		name: 'ckeditor',
+		label: 'CKEditor',
+
+		available: function () { return !!global.CKEDITOR; },
+
+		/** D19 bis (dtd) and D8/V17 (sy* plugins): before `inline()`/`replace()`. */
+		prepare: function (options) {
+			applyPreserveEmpty(options);
+			registerPlugins(options);
+		},
+
+		/** Full CKEditor configuration, plugin contract included. */
+		config: function (options, context) {
+			var config = buildConfig(options);
+			// The sycomponent plugin reads its insertion allowlist from
+			// `editor.config.components`; keep the normalized PHP contract.
+			config.components = clone(options.components);
+			if (options.components.enabled && options.assets.plugins) {
+				// CKEditor prefixes a relative icon path with its basePath,
+				// so the icon must be an absolute URL (D19 quinquies).
+				config.syComponentIcon = options.assets.plugins.replace(/\/+$/, '') + '/sycomponent.svg';
+			}
+			if (Object.keys(context.componentSlots).length > 0) config.syComponentSlots = context.componentSlots;
+			if (Object.keys(context.renderedComponents).length > 0) config.syRenderedComponents = context.renderedComponents;
+			return config;
+		},
+
+		mount: function (element, id, options, config) {
+			var ck = ckeditor();
+			var editor = options.mode === 'classic' ? ck.replace(id, config) : ck.inline(id, config);
+			if (!editor) return null;
+			applyPresentation(editor, options);
+			return ckeditorAdapter(editor);
+		}
+	};
+
+	/** Drivers known to the engine, in resolution order. */
+	var DRIVERS = {ckeditor: ckeditorDriver};
+
+	/**
+	 * Resolve the driver: `dependencies.driver` (an object, or a registered
+	 * name) wins, otherwise the first available driver. Tests inject a fake
+	 * one; CKEditor stays the fallback so its own error is reported when no
+	 * library is loaded.
+	 */
+	function resolveDriver(requested) {
+		if (requested && typeof requested === 'object' && typeof requested.mount === 'function') return requested;
+		if (typeof requested === 'string' && DRIVERS[requested]) return DRIVERS[requested];
+		var names = Object.keys(DRIVERS);
+		for (var i = 0; i < names.length; i++) {
+			if (DRIVERS[names[i]].available()) return DRIVERS[names[i]];
+		}
+		return ckeditorDriver;
+	}
+
+	/* ---------------------------------------------------------------------
 	 * Network (§2.4)
 	 * ------------------------------------------------------------------ */
 
@@ -591,6 +781,7 @@
 		var id = opts.id;
 		var deps = dependencies || {};
 		var transport = deps.net || net;
+		var driver = resolveDriver(deps.driver);
 
 		var doc = documentOf(element);
 		if (typeof element === 'string') element = doc.getElementById(element);
@@ -598,7 +789,8 @@
 		// itself): the component could not hand over the element, so the
 		// engine resolves it by id and reports a clear error when it is absent.
 		if (!element && id) element = doc.getElementById(id);
-		var editor = null;
+		var adapter = null;
+		var editorConfig = null;
 		var originalHtml = null;
 		var originalContentEditable = null;
 		var contentEditableManaged = false;
@@ -622,10 +814,15 @@
 			doc.dispatchEvent(event);
 		}
 
+		/** The library instance published in `wysiwyg:*` details. */
+		function rawEditor() {
+			return adapter ? adapter.raw : null;
+		}
+
 		function fail(status, message, retryable, isDestroyed) {
 			emit('error', {
 				elementId: id,
-				editor: editor,
+				editor: rawEditor(),
 				status: status,
 				message: message,
 				retryable: !!retryable,
@@ -636,7 +833,7 @@
 		function fallbackContent() {
 			if (lastSaved && typeof lastSaved.content === 'string') return lastSaved.content;
 			if (typeof originalHtml === 'string') return originalHtml;
-			return editor ? editor.getData() : (element ? element.innerHTML : '');
+			return adapter ? adapter.getData() : (element ? element.innerHTML : '');
 		}
 
 		function componentKey(element) {
@@ -697,13 +894,9 @@
 
 		function restore() {
 			if (!element) return;
-			if (editor) {
-				try {
-					editor.destroy();
-				} catch (error) {
-					// An already destroyed instance must not break the restore.
-				}
-				editor = null;
+			if (adapter) {
+				adapter.destroy();
+				adapter = null;
 			}
 			element.innerHTML = fallbackContent() || '';
 		}
@@ -711,7 +904,7 @@
 		function resetDirty() {
 			dirty = false;
 			unregisterDirty(instance);
-			if (editor && typeof editor.resetDirty === 'function') editor.resetDirty();
+			if (adapter) adapter.resetDirty();
 		}
 
 		function markDirty() {
@@ -719,7 +912,7 @@
 				dirty = true;
 				if (opts.guardUnload) registerDirty(instance);
 			}
-			emit('change', {elementId: id, editor: editor, dirty: true});
+			emit('change', {elementId: id, editor: rawEditor(), dirty: true});
 		}
 
 		function startTimers() {
@@ -751,31 +944,32 @@
 		}
 
 		function onInstanceReady() {
-			emit('ready', {elementId: id, editor: editor});
-			emit('start', {elementId: id, editor: editor, originalHtml: originalHtml});
+			emit('ready', {elementId: id, editor: rawEditor()});
+			emit('start', {elementId: id, editor: rawEditor(), originalHtml: originalHtml});
 			resetDirty();
 			startTimers();
 		}
 
+		/**
+		 * Wire the adapter events the engine owns. Drivers only report; the
+		 * policy (which dialog triggers an autosave, whether blur is enabled)
+		 * stays here.
+		 */
 		function bindEditorEvents() {
-			editor.on('change', function () {
+			adapter.onChange(function () {
 				markDirty();
 			});
 
 			if (opts.autosave.onBlur) {
-				editor.on('blur', function () {
+				adapter.onBlur(function () {
 					if (dirty) save({silent: true});
 				});
 			}
 
 			if (opts.autosave.onDialogClose) {
-				editor.on('dialogShow', function (event) {
-					var dialog = event && event.data;
-					if (!dialog || typeof dialog.on !== 'function') return;
-					if (typeof dialog.getName === 'function' && dialog.getName() !== 'sourcedialog') return;
-					dialog.on('hide', function () {
-						if (dirty) save({silent: true});
-					});
+				adapter.onDialogClose(function (name) {
+					if (!CODE_DIALOGS[name]) return;
+					if (dirty) save({silent: true});
 				});
 			}
 		}
@@ -786,7 +980,7 @@
 				fail(0, 'SyWysiwyg: editable element "' + id + '" not found', false, false);
 				return Promise.resolve(instance);
 			}
-			if (editor) return Promise.resolve(instance);
+			if (adapter) return Promise.resolve(instance);
 
 			originalHtml = element.innerHTML;
 
@@ -850,51 +1044,33 @@
 					});
 				}
 				var componentSlots = collectComponentSlots(element, renderedComponents);
-				applyPreserveEmpty(opts);
-				registerPlugins(opts);
+				driver.prepare(opts);
 
-				var config = buildConfig(opts);
-				// The sycomponent plugin reads its insertion allowlist from
-				// `editor.config.components`; keep the normalized PHP contract.
-				config.components = clone(opts.components);
-				if (opts.components.enabled && opts.assets.plugins) {
-					// CKEditor prefixes a relative icon path with its basePath,
-					// so the icon must be an absolute URL (D19 quinquies).
-					config.syComponentIcon = opts.assets.plugins.replace(/\/+$/, '') + '/sycomponent.svg';
-				}
-				if (Object.keys(componentSlots).length > 0) config.syComponentSlots = componentSlots;
-				if (Object.keys(renderedComponents).length > 0) config.syRenderedComponents = renderedComponents;
-				var ck = ckeditor();
+				var config = driver.config(opts, {
+					componentSlots: componentSlots,
+					renderedComponents: renderedComponents
+				});
+				editorConfig = config;
+
 				enableInlineEditing();
-				editor = opts.mode === 'classic'
-					? ck.replace(id, config)
-					: ck.inline(id, config);
+				adapter = driver.mount(element, id, opts, config);
 
-				if (!editor) {
+				if (!adapter) {
 					restoreInlineEditing();
-					fail(0, 'SyWysiwyg: CKEditor returned no instance', false, false);
+					fail(0, 'SyWysiwyg: ' + (driver.label || driver.name) + ' returned no instance', false, false);
 					return instance;
 				}
 
-				return new Promise(function (resolve) {
-					var ready = false;
-					var handler = function () {
-						if (ready) return;
-						ready = true;
-						onInstanceReady();
-						resolve(instance);
-					};
-					if (typeof editor.once === 'function') {
-						editor.once('instanceReady', handler);
-						// A stub or a fast instance may already be ready.
-						if (editor.status === 'ready') handler();
-					} else {
-						editor.on('instanceReady', handler);
-					}
-					bindEditorEvents();
+				// Subscribe before the instance is ready: a driver may fire
+				// `change` while it initializes.
+				bindEditorEvents();
+
+				return adapter.ready.then(function () {
+					onInstanceReady();
+					return instance;
 				});
 			}).catch(function (error) {
-				if (!editor) restoreInlineEditing();
+				if (!adapter) restoreInlineEditing();
 				fail(0, (error && error.message) || 'SyWysiwyg: start failed', true, false);
 				return instance;
 			});
@@ -903,18 +1079,18 @@
 		function save(saveOptions) {
 			var silent = !!(saveOptions && saveOptions.silent);
 
-			if (destroyed || !editor || !opts.saveUrl) {
+			if (destroyed || !adapter || !opts.saveUrl) {
 				return Promise.resolve({ok: false, status: 0, data: null});
 			}
 			// One POST at a time: blur + interval + stop must not race.
 			if (pending) return pending;
 
-			var content = editor.getData();
+			var content = adapter.getData();
 			if (opts.normalizeEmptyBlocks) content = content.replace(EMPTY_BLOCKS, '');
 
 			// `detail.content` is mutable on purpose: an adapter may rewrite the
 			// payload before it is sent (D6 ter).
-			var detail = {elementId: id, editor: editor, content: content};
+			var detail = {elementId: id, editor: rawEditor(), content: content};
 			emit('save', detail);
 
 			// `content` and `csrf` are reserved (§2.4, D16): the PHP side
@@ -952,10 +1128,10 @@
 						var saved = data && (data.content !== undefined && data.content !== null)
 							? data.content
 							: (data && data.html);
-						if (typeof saved !== 'string') saved = editor.getData();
+						if (typeof saved !== 'string') saved = adapter.getData();
 						lastSaved = {content: saved};
 						resetDirty();
-						emit('saved', {elementId: id, editor: editor, content: saved, csrf: csrf});
+						emit('saved', {elementId: id, editor: rawEditor(), content: saved, csrf: csrf});
 						return {ok: true, status: response.status, data: data};
 					}
 
@@ -1001,7 +1177,7 @@
 
 		function stop(stopOptions) {
 			var shouldSave = !(stopOptions && stopOptions.save === false);
-			var wasDirty = dirty || (editor && typeof editor.checkDirty === 'function' ? editor.checkDirty() : false);
+			var wasDirty = dirty || (adapter ? adapter.isDirty() : false);
 
 			if (!wasDirty) {
 				restore();
@@ -1041,7 +1217,7 @@
 				if (result.retryable) {
 					emit('stopped', {
 						elementId: id,
-						editor: editor,
+						editor: rawEditor(),
 						saved: false,
 						dirty: true,
 						content: lastSaved ? lastSaved.content : null
@@ -1069,15 +1245,12 @@
 		function teardownEditor() {
 			clearTimers();
 			unregisterDirty(instance);
-			var hadEditor = !!editor;
-			if (editor) {
-				try {
-					editor.destroy();
-				} catch (error) {
-					// destroy() is idempotent by contract.
-				}
-				editor = null;
+			var hadEditor = !!adapter;
+			if (adapter) {
+				adapter.destroy();
+				adapter = null;
 			}
+			editorConfig = null;
 			restoreInlineEditing();
 			dirty = false;
 			return hadEditor;
@@ -1103,16 +1276,16 @@
 			stop: stop,
 			destroy: destroy,
 			isDirty: function () { return dirty; },
-			isStarted: function () { return !!editor; },
-			getEditor: function () { return editor; },
-			getData: function () { return editor ? editor.getData() : (element ? element.innerHTML : ''); },
+			isStarted: function () { return !!adapter; },
+			getEditor: function () { return rawEditor(); },
+			getData: function () { return adapter ? adapter.getData() : (element ? element.innerHTML : ''); },
 			setData: function (html) {
-				if (editor) editor.setData(html);
+				if (adapter) adapter.setData(html);
 				resetDirty();
 			},
 			setRenderedComponents: function (map) {
 				if (!map || typeof map !== 'object') return;
-				var target = editor ? editor.config : null;
+				var target = editorConfig;
 				if (target) {
 					if (!target.syRenderedComponents) target.syRenderedComponents = {};
 					Object.keys(map).forEach(function (key) {

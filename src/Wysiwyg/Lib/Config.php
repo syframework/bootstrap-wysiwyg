@@ -95,6 +95,12 @@ class Config {
 			'extraPlugins'         => self::stringList($raw, 'extra-plugins', []),
 			'removePlugins'        => self::stringList($raw, 'remove-plugins', []),
 
+			// Presentation: applied by the driver, so consumers no longer
+			// touch `dataProcessor` from their `wysiwyg:ready` handler.
+			'imageClass'      => self::string($raw, 'image-class', ''),
+			'imageStripStyle' => self::bool($raw, 'image-strip-style', false),
+			'blocksIndent'    => self::bool($raw, 'blocks-indent', false),
+
 			// Components
 			'components' => $components,
 

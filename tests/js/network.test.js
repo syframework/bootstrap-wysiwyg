@@ -4,12 +4,17 @@
  */
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {installCkeditor} from './stubs/ckeditor.js';
+import {createFakeDriver} from './stubs/driver.js';
 import {cleanup, createInstance, createNet, destroyAll, flush, mount} from './helpers.js';
+
+// The network contract belongs to the engine core: no editor library is
+// involved, so these tests inject the fake driver (Lot 1.4).
+let fake;
 
 beforeEach(() => {
 	cleanup();
-	installCkeditor();
+	delete window.CKEDITOR;
+	fake = createFakeDriver();
 });
 
 afterEach(() => {
@@ -20,10 +25,10 @@ afterEach(() => {
 async function started(overrides = {}, routes = {}) {
 	const element = mount('article-content', '<p>initial</p>');
 	const net = createNet(routes);
-	const instance = createInstance(element, overrides, {net});
+	const instance = createInstance(element, overrides, {net, driver: fake.driver});
 	await instance.start();
 	await flush();
-	return {element, instance, net, editor: window.CKEDITOR.instances['article-content']};
+	return {element, instance, net, editor: fake.adapter()};
 }
 
 function parse(url) {
@@ -54,7 +59,7 @@ describe('loading', () => {
 		const instance = createInstance(element, {
 			loadUrl: '/api/article',
 			loadData: {id: 42, lang: 'fr'},
-		});
+		}, {driver: fake.driver});
 		await instance.start();
 
 		const url = parse(fetchMock.mock.calls[0][0]);
@@ -153,6 +158,7 @@ describe('saving', () => {
 			net: createNet({
 				post: () => ({ok: true, status: 200, data: {status: 'ok', content: '<p>A</p>', html: '<p>B</p>'}}),
 			}),
+			driver: fake.driver,
 		});
 
 		await instance.start();
@@ -330,7 +336,7 @@ describe('error classes (§2.6)', () => {
 		document.addEventListener('wysiwyg:error', (event) => errors.push(event.detail));
 
 		const element = mount('article-content', '<p>initial</p>');
-		const instance = createInstance(element, {saveUrl: '/api/article'});
+		const instance = createInstance(element, {saveUrl: '/api/article'}, {driver: fake.driver});
 		await instance.start();
 		await flush();
 

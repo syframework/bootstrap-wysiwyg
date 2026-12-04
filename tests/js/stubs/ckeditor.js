@@ -44,6 +44,9 @@ export function installCkeditor() {
 			removeEmptyAtInit: clone(window.CKEDITOR.dtd.$removeEmpty),
 			element,
 			editor: null,
+			// `blocks-indent` and `image-class` land here.
+			writer: null,
+			htmlFilter: null,
 		};
 
 		const editor = {
@@ -53,6 +56,20 @@ export function installCkeditor() {
 			dirty: false,
 			destroyed: false,
 			config,
+			dataProcessor: {
+				writer: {
+					rules: {},
+					setRules(tag, rules) {
+						this.rules[tag] = rules;
+					},
+				},
+				htmlFilter: {
+					rules: [],
+					addRules(rule) {
+						this.rules.push(rule);
+					},
+				},
+			},
 
 			on(name, handler) {
 				(handlers[name] = handlers[name] || []).push(handler);
@@ -98,6 +115,8 @@ export function installCkeditor() {
 		};
 
 		record.editor = editor;
+		record.writer = editor.dataProcessor.writer;
+		record.htmlFilter = editor.dataProcessor.htmlFilter;
 		calls.push(record);
 		instances[id] = editor;
 

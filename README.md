@@ -121,6 +121,9 @@ start/stop buttons without creating a second editor.
 | `normalize-empty-blocks` | bool | `true` | drop empty `<p>` from the payload |
 | `templates` / `templates-files` | string / string[] | `null` / `[]` | `{LANG}` and `{CKEDITOR_ROOT}` are substituted by PHP |
 | `extra-plugins` / `remove-plugins` | string[] | `[]` | union with `config` |
+| `image-class` | string | `''` | class added to every `<img>`, at insertion and on serialization (e.g. `img-fluid`) |
+| `image-strip-style` | bool | `false` | drop the inline `style` of an inserted `<img>` (width/height baked by the dialog) |
+| `blocks-indent` | bool | `false` | pretty-print `p` / `div` (indent, line breaks) in `getData()` |
 | `components.*` | — | disabled | component filtering, insertion-dialog metadata and optional `render-url` preview / `metadata-url` catalogue / `strict` mode (Place, CMS, Article); `assets.plugins` required when enabled |
 | `translations` / `translate-url` / `translate-lang` / `translate-labels` | — | `{}` / null / null / `{}` | `sytranslate` widget: current values, POST endpoint, content language, dialog labels |
 | `guard-unload` | bool | `true` | single global `beforeunload` listener |
@@ -168,6 +171,29 @@ destroy() clears timers and listeners -> destroyed (idempotent)
   5xx stay retryable;
 - `wysiwyg:stopped` is an end-of-editing event, not a re-render: a consumer
   whose stored HTML differs from its rendered HTML reloads the page.
+
+### Editor driver
+
+The lifecycle above is driver agnostic. A driver owns one editor library and
+implements a narrow contract:
+
+```text
+prepare(options)                    globals to change before init (dtd, plugins)
+config(options, context)            library configuration, engine keys included
+mount(element, id, options, config) -> adapter | null
+```
+
+An adapter exposes `raw` (the library instance published in `wysiwyg:*
+detail.editor`), `ready`, `config`, `getData()`, `setData()`, `destroy()`,
+`isDirty()`, `resetDirty()`, `onChange()`, `onBlur()` and `onDialogClose()`.
+`CKEDITOR` is the only driver today; `dependencies.driver` (an object, or a
+registered name) injects another one, which is how the test suite runs the
+whole lifecycle without an editor library. `detail.editor` is always the
+library instance, never the adapter, so a consumer that needs library-specific
+wiring keeps working unchanged.
+
+Presentation options (`image-class`, `image-strip-style`, `blocks-indent`) are
+applied by the driver, so a consumer never repeats that plumbing.
 
 ## CKEditor backend
 

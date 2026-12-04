@@ -47,11 +47,48 @@ class ConfigTest extends TestCase {
 		$this->assertSame([], $config['templatesFiles']);
 		$this->assertSame([], $config['extraPlugins']);
 		$this->assertSame([], $config['removePlugins']);
+		$this->assertSame('', $config['imageClass']);
+		$this->assertFalse($config['imageStripStyle']);
+		$this->assertFalse($config['blocksIndent']);
 		$this->assertTrue($config['guardUnload']);
 		$this->assertFalse($config['components']['enabled']);
 		$this->assertArrayNotHasKey('reportOnly', $config['components']);
 		$this->assertSame(['interval' => 0, 'onBlur' => false, 'onDialogClose' => false], $config['autosave']);
 		$this->assertSame('same-origin', $config['request']['credentials']);
+	}
+
+	/**
+	 * Lot 1.1: presentation belongs to the engine, not to the consumer
+	 * `wysiwyg:ready` handler.
+	 */
+	public function testPresentationOptions() {
+		$config = Config::resolve($this->options([
+			'image-class'       => 'img-fluid',
+			'image-strip-style' => true,
+			'blocks-indent'     => true,
+		]))->toArray();
+
+		$this->assertSame('img-fluid', $config['imageClass']);
+		$this->assertTrue($config['imageStripStyle']);
+		$this->assertTrue($config['blocksIndent']);
+	}
+
+	public function testImageClassMustBeAString() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('image-class');
+		Config::resolve($this->options(['image-class' => ['img-fluid']]));
+	}
+
+	public function testImageStripStyleMustBeABoolean() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('image-strip-style');
+		Config::resolve($this->options(['image-strip-style' => 'yes']));
+	}
+
+	public function testBlocksIndentMustBeABoolean() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('blocks-indent');
+		Config::resolve($this->options(['blocks-indent' => 1]));
 	}
 
 	public function testElementIdIsRequired() {
