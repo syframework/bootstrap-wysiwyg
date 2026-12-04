@@ -47,6 +47,27 @@ describe('loading', () => {
 		expect(net.calls[0].data).toEqual({id: 42, lang: 'fr'});
 	});
 
+	it('resolves a relative url against the document base, not the origin', async () => {
+		// `save.php` on http://host/app/page lives at /app/save.php: the
+		// origin alone would lose the directory (found by the browser check).
+		const base = document.createElement('base');
+		base.href = 'http://localhost:3000/app/page.html';
+		document.head.appendChild(base);
+
+		try {
+			const fetchMock = vi.fn(async () => ({ok: true, status: 200, text: async () => ''}));
+			vi.stubGlobal('fetch', fetchMock);
+
+			const element = mount('article-content', '<p>page</p>');
+			const instance = createInstance(element, {loadUrl: 'driver-load.php'}, {driver: fake.driver});
+			await instance.start();
+
+			expect(fetchMock.mock.calls[0][0]).toContain('http://localhost:3000/app/driver-load.php');
+		} finally {
+			base.remove();
+		}
+	});
+
 	it('adds ts and load-data to the URL with the default transport', async () => {
 		const fetchMock = vi.fn(async () => ({
 			ok: true,

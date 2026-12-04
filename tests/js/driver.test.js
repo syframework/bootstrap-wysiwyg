@@ -107,12 +107,12 @@ describe('mount', () => {
 		expect(element.getAttribute('contenteditable')).toBeNull();
 	});
 
-	it('accepts a registered driver name and rejects an unknown one', () => {
+	it('throws on an unknown driver name instead of silently falling back', () => {
 		const element = mount('article-content', '');
-		// An unknown name falls back to the first available driver, so the
-		// failure is reported by the driver itself instead of throwing.
-		const instance = createInstance(element, {}, {net: createNet({}), driver: 'nope'});
-		expect(instance.isStarted()).toBe(false);
+
+		// A typo in `driver` is a configuration error: the PHP side validates
+		// the enum, so reaching this point means a hand-written option.
+		expect(() => createInstance(element, {}, {net: createNet({}), driver: 'nope'})).toThrow(/unknown driver/);
 	});
 });
 

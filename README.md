@@ -108,6 +108,7 @@ start/stop buttons without creating a second editor.
 |---|---|---|---|
 | `element-id` | string | — | required, `/^[A-Za-z][A-Za-z0-9_-]*$/` |
 | `mode` | `inline\|classic` | `inline` | `CKEDITOR.inline()` or `CKEDITOR.replace()` |
+| `driver` | `auto\|ckeditor\|hugerte` | `auto` | editor library to drive; `auto` prefers CKEditor 4 while it is loaded |
 | `container` | bool | `true` | render the element, or attach to an existing one |
 | `editable` | bool | `true` | `false` renders the container with no scripts |
 | `content` | string | `''` | server-rendered snapshot, already sanitized; re-applied on start when no `load-url` |
@@ -129,7 +130,7 @@ start/stop buttons without creating a second editor.
 | `translations` / `translate-url` / `translate-lang` / `translate-labels` | — | `{}` / null / null / `{}` | `sytranslate` widget: current values, POST endpoint, content language, dialog labels |
 | `guard-unload` | bool | `true` | single global `beforeunload` listener |
 | `autosave.{interval,on-blur,on-dialog-close}` | — | `0`, false, false | autosave |
-| `assets.{engine,ckeditor-js,ckeditor-root,plugins}` | string | — | `engine` and `ckeditor-js` are required |
+| `assets.{engine,editor-js,editor-root,plugins}` | string | — | `engine` and `editor-js` are required; `ckeditor-js` / `ckeditor-root` stay accepted as 1.x aliases |
 
 Unknown options are ignored; a mistyped option name never reaches the browser.
 Invalid types, reserved `save-data` keys (`content`, `csrf`), a reserved
@@ -195,6 +196,45 @@ wiring keeps working unchanged.
 
 Presentation options (`image-class`, `image-strip-style`, `blocks-indent`) are
 applied by the driver, so a consumer never repeats that plumbing.
+
+### HugeRTE driver
+
+`driver: "hugerte"` (or `"auto"` on a page that does not load CKEditor) runs
+the same lifecycle on **HugeRTE**, the MIT fork of TinyMCE 6. `Editor` loads
+`assets.editor-js` before the engine, exactly like `assets.ckeditor-js`.
+
+```php
+[
+	'driver' => 'hugerte',
+	'assets' => [
+		'engine'    => EditorAssets::engine(),
+		'editor-js' => EditorAssets::hugerte(), // pinned jsDelivr build
+		'plugins'   => EditorAssets::plugins(),
+	],
+]
+```
+
+What the driver maps:
+
+| Neutral option | HugeRTE |
+|---|---|
+| `mode` | `inline: true` + `target`, or a classic editor |
+| `allowed-content` | `valid_elements: '*[*]'` (no ACF equivalent, POC-proven) |
+| `preserve-empty` | `extended_valid_elements: 'span[*],i[*]'` |
+| `templates-json` | `templates: [{title, description, content}]` (the screenshot is CKEditor-only) |
+| `image-class` | added on `SetContent`, `ExecCommand` and in `GetContent` |
+| `image-strip-style` | drops `width` / `height` (attributes and CSS) at the same hooks |
+| `upload.image.upload` | `images_upload_handler` → multipart `POST ?json` to `CkFile` |
+| `upload.*.browse` | `file_picker_callback` + the `sy-wysiwyg:file-selected` `postMessage` |
+| `autosave.on-blur` / `on-dialog-close` | `blur` event; `CloseWindow` (HugeRTE carries no dialog name, any modal close counts) |
+| `config` | the raw HugeRTE init object, consumer keys always win |
+
+Not covered yet (Lot 3): the `sycomponent`, `sytranslate` and `sywidget`
+plugins are CKEditor plugins — a HugeRTE editor loads `config.plugins` only, so
+components and translations are unavailable until those plugins are rewritten.
+`blocks-indent` is ignored: HugeRTE serializes blocks itself.
+`image-strip-style` is stricter than the CKEditor driver (which empties the
+whole `style` attribute): it removes `width`/`height` only and keeps the rest.
 
 ### Templates
 

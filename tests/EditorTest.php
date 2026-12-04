@@ -91,6 +91,24 @@ class EditorTest extends TestCase {
 	 * CKEditor requests external plugins with a fixed `?t=`: without a stamp on
 	 * the engine URL, an upgrade keeps running the previous engine or plugin.
 	 */
+	/**
+	 * Lot 2: `assets.editor-js` is neutral, so the same component loads
+	 * HugeRTE instead of CKEditor without touching the engine.
+	 */
+	public function testHugerteIsLoadedBeforeTheEngineWhenTheDriverAsks() {
+		$links = $this->editor([
+			'driver' => 'hugerte',
+			'assets' => [
+				'engine'    => '/assets/js/wysiwyg.js',
+				'editor-js' => 'https://cdn.jsdelivr.net/npm/hugerte@1.0.15/hugerte.min.js',
+			],
+		])->getJsLinks();
+
+		$urls = array_map(function ($link) { return $link['url']; }, array_values($links[Editor::JS_BOTTOM]));
+		$this->assertSame('https://cdn.jsdelivr.net/npm/hugerte@1.0.15/hugerte.min.js', $urls[0]);
+		$this->assertStringStartsWith('/assets/js/wysiwyg.js?v=', $urls[1]);
+	}
+
 	public function testEngineUrlCarriesTheAssetVersion() {
 		$version = \Sy\Bootstrap\Wysiwyg\Lib\EditorAssets::version();
 		$this->assertNotSame('', $version);

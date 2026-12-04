@@ -31,6 +31,7 @@ class ConfigTest extends TestCase {
 
 		$this->assertSame('article-content', $config['id']);
 		$this->assertSame('inline', $config['mode']);
+		$this->assertSame('auto', $config['driver']);
 		$this->assertTrue($config['container']);
 		$this->assertTrue($config['editable']);
 		$this->assertSame('', $config['content']);
@@ -147,10 +148,35 @@ class ConfigTest extends TestCase {
 		Config::resolve(['element-id' => 'article-content', 'assets' => ['ckeditor-js' => '/ckeditor.js']]);
 	}
 
-	public function testCkeditorJsIsRequired() {
+	public function testEditorJsIsRequired() {
 		$this->expectException(InvalidArgumentException::class);
-		$this->expectExceptionMessage('assets.ckeditor-js');
+		$this->expectExceptionMessage('assets.editor-js');
 		Config::resolve(['element-id' => 'article-content', 'assets' => ['engine' => '/wysiwyg.js']]);
+	}
+
+	/**
+	 * Lot 2: the editor script has a neutral name, and the CKEditor-branded
+	 * one stays accepted so a 1.x consumer keeps working.
+	 */
+	public function testEditorJsHasANeutralNameAndACkeditorAlias() {
+		$neutral = Config::resolve([
+			'element-id' => 'article-content',
+			'assets'     => ['engine' => '/wysiwyg.js', 'editor-js' => 'https://cdn.example/hugerte.min.js'],
+		])->toArray();
+		$this->assertSame('https://cdn.example/hugerte.min.js', $neutral['assets']['editorJs']);
+		$this->assertSame('https://cdn.example/hugerte.min.js', $neutral['assets']['ckeditorJs']);
+
+		$legacy = Config::resolve($this->options())->toArray();
+		$this->assertSame('https://cdn.ckeditor.com/4.22.1/full-all/ckeditor.js', $legacy['assets']['editorJs']);
+	}
+
+	public function testDriverDefaultsToAutoAndRejectsAnUnknownOne() {
+		$this->assertSame('auto', Config::resolve($this->options())->toArray()['driver']);
+		$this->assertSame('hugerte', Config::resolve($this->options(['driver' => 'hugerte']))->toArray()['driver']);
+
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('driver');
+		Config::resolve($this->options(['driver' => 'tinymce']));
 	}
 
 	/**

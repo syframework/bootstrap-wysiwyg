@@ -22,6 +22,15 @@ class Config {
 	/** @var string[] */
 	const MODES = ['inline', 'classic'];
 
+	/**
+	 * Editor implementations the engine can drive.
+	 *
+	 * `auto` picks the first library present in the page: CKEditor stays the
+	 * default until a project migrates, then it drops the CKEditor script (or
+	 * sets `driver => 'hugerte'`).
+	 */
+	const DRIVERS = ['auto', 'ckeditor', 'hugerte'];
+
 	/** @var string[] */
 	const UPLOAD_MODES = ['ajax', 'dialog'];
 
@@ -65,6 +74,7 @@ class Config {
 			// Identity
 			'id'        => $id,
 			'mode'      => self::enum($raw, 'mode', self::MODES, 'inline'),
+			'driver'    => self::enum($raw, 'driver', self::DRIVERS, 'auto'),
 			'container' => self::bool($raw, 'container', true),
 			'editable'  => self::bool($raw, 'editable', true),
 			'content'   => self::string($raw, 'content', ''),
@@ -457,12 +467,17 @@ class Config {
 		$engine = self::string($raw, 'assets.engine', '');
 		if ($engine === '') throw new InvalidArgumentException('assets.engine is required');
 
-		$ckeditorJs = self::string($raw, 'assets.ckeditor-js', '');
-		if ($ckeditorJs === '') throw new InvalidArgumentException('assets.ckeditor-js is required');
+		// `assets.editor-js` is the neutral name; `assets.ckeditor-js` stays
+		// accepted so a 1.x consumer keeps working unchanged.
+		$editorJs = self::string($raw, 'assets.editor-js', '');
+		if ($editorJs === '') $editorJs = self::string($raw, 'assets.ckeditor-js', '');
+		if ($editorJs === '') throw new InvalidArgumentException('assets.editor-js is required');
 
 		return [
 			'engine'       => $engine,
-			'ckeditorJs'   => $ckeditorJs,
+			'editorJs'     => $editorJs,
+			// Deprecated alias, kept in the JS payload for 1.x consumers.
+			'ckeditorJs'   => $editorJs,
 			'ckeditorRoot' => self::string($raw, 'assets.ckeditor-root', ''),
 			'plugins'      => self::string($raw, 'assets.plugins', ''),
 		];
