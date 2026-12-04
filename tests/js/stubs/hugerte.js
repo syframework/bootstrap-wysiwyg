@@ -19,6 +19,7 @@ function clone(value) {
 export function installHugerte() {
 	const calls = [];
 	const instances = {};
+	const plugins = {};
 
 	function createEditor(init) {
 		const element = init.target || null;
@@ -30,6 +31,60 @@ export function installHugerte() {
 			init,
 			dirty: false,
 			removed: false,
+			dialogs: [],
+			notifications: [],
+			buttons: {},
+			selection: {
+				node: element,
+				getNode() {
+					return editor.selection.node;
+				},
+			},
+
+			dispatch(name, args) {
+				this.fire(name, args);
+				return this;
+			},
+
+			dom: {
+				getParent(node, selector, root) {
+					let current = node;
+					while (current && current !== root) {
+						if (current.nodeType === 1 && typeof current.matches === 'function' && current.matches(selector)) {
+							return current;
+						}
+						current = current.parentNode;
+					}
+					return null;
+				},
+			},
+
+			options: {
+				get(name) {
+					return init[name];
+				},
+			},
+
+			ui: {
+				registry: {
+					addButton(name, spec) {
+						editor.buttons[name] = spec;
+					},
+				},
+			},
+
+			windowManager: {
+				open(spec) {
+					editor.dialogs.push(spec);
+					return spec;
+				},
+			},
+
+			notificationManager: {
+				open(spec) {
+					editor.notifications.push(spec);
+				},
+			},
 
 			on(name, handler) {
 				(handlers[name] = handlers[name] || []).push(handler);
@@ -78,14 +133,15 @@ export function installHugerte() {
 				delete instances[editor.id];
 			},
 
-			options: {
-				get(name) {
-					return init[name];
-				},
-			},
 		};
 
 		record.editor = editor;
+		// HugeRTE calls every registered plugin initializer once the editor
+		// exists, with `(editor, url)`, then fires `init` and `SetContent`
+		// for the initial content.
+		Object.keys(plugins).forEach((name) => plugins[name](editor, `/plugins/${name}.js`));
+		editor.fire('init');
+		editor.fire('SetContent');
 		calls.push(record);
 		if (editor.id) instances[editor.id] = editor;
 
@@ -93,6 +149,12 @@ export function installHugerte() {
 	}
 
 	window.hugerte = {
+		PluginManager: {
+			add(name, initialize) {
+				plugins[name] = initialize;
+			},
+		},
+		__plugins: plugins,
 		init(init) {
 			const editor = createEditor(init);
 			return Promise.resolve([editor]);

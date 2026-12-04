@@ -228,13 +228,37 @@ What the driver maps:
 | `upload.*.browse` | `file_picker_callback` + the `sy-wysiwyg:file-selected` `postMessage` |
 | `autosave.on-blur` / `on-dialog-close` | `blur` event; `CloseWindow` (HugeRTE carries no dialog name, any modal close counts) |
 | `config` | the raw HugeRTE init object, consumer keys always win |
+| `components`, `translations`, `translate-*` | `syplugins`, see below |
 
-Not covered yet (Lot 3): the `sycomponent`, `sytranslate` and `sywidget`
-plugins are CKEditor plugins — a HugeRTE editor loads `config.plugins` only, so
-components and translations are unavailable until those plugins are rewritten.
 `blocks-indent` is ignored: HugeRTE serializes blocks itself.
 `image-strip-style` is stricter than the CKEditor driver (which empties the
 whole `style` attribute): it removes `width`/`height` only and keeps the rest.
+
+### sy plugins on HugeRTE
+
+`assets/js/plugins/hugerte/syplugins.js` is the HugeRTE port of `sycomponent`,
+`sytranslate` and `sywidget`. The driver loads it through `external_plugins`
+(the URL is made absolute — HugeRTE would otherwise resolve it against
+`base_url`, i.e. against the CDN) and hands it one `sy` object: components,
+slots, rendered HTML, translations, `translate-url`, `translate-lang`, labels.
+
+| Source | On screen | Saved |
+|---|---|---|
+| `<div data-sycomponent="Contact">{CONTACT}</div>` | the rendered HTML, `contenteditable="false"` | the `{CONTACT}` slot, exactly as received |
+| `{"key"}` | `<span class="sytranslate" data-key="key">value</span>` | `{"key"}` |
+| `data-sylock="attributes"` | a snapshot in `data-sylock-attributes`, editing allowed inside | the original attributes |
+| `data-sylock="html"` | `contenteditable="false"`, `.mceNonEditable` | the block, without either marker |
+
+`sytranslate` adds a **Traduire** toolbar button: it inserts a new slot at the
+selection, or edits the slot under the caret (prefilled), POSTs `key`, `value`
+and `lang` to `translate-url`, updates every occurrence and reports a refusal
+in a HugeRTE notification instead of losing the value.
+
+Insertion and edition of a component still belong to the consumer: a double
+click on a component dispatches `sycomponentedit` on the editor (listen to it
+from `wysiwyg:ready`, `event.detail.editor`), and the consumer opens its own
+dialog. That is what remains before the `sycomponent` dialog can be called
+complete.
 
 ### Templates
 

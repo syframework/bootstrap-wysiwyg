@@ -155,6 +155,69 @@ describe('configuration', () => {
 	});
 });
 
+describe('sy plugins (Lot 3)', () => {
+	it('registers syplugins with the versioned asset URL when components are on', async () => {
+		const {instance} = start({
+			components: {enabled: true, allowlist: ['Contact']},
+			config: {toolbar: 'bold | link'},
+		});
+
+		await instance.start();
+		await flush();
+
+		const init = hugerte.__calls[0].init;
+		expect(init.plugins).toContain('syplugins');
+		expect(init.external_plugins.syplugins).toContain('/assets/js/plugins/hugerte/syplugins.js');
+		expect(init.sy.components.enabled).toBe(true);
+		expect(init.sy.slots).toEqual({});
+		expect(init.toolbar).toBe('bold | link | sytranslate');
+	});
+
+	it('passes the translations, the endpoint and the labels', async () => {
+		const {instance} = start({
+			translations: {greeting: 'Bonjour'},
+			translateUrl: '/editor/content/translate',
+			translateLang: 'fr',
+			translateLabels: {add: 'Traduire'},
+			config: {plugins: 'lists link'},
+		});
+
+		await instance.start();
+		await flush();
+
+		const init = hugerte.__calls[0].init;
+		expect(init.sy.translations).toEqual({greeting: 'Bonjour'});
+		expect(init.sy.translateUrl).toBe('/editor/content/translate');
+		expect(init.sy.translateLang).toBe('fr');
+		expect(init.sy.labels).toEqual({add: 'Traduire'});
+		expect(init.plugins).toBe('lists link syplugins');
+	});
+
+	it('keeps a consumer external_plugins entry', async () => {
+		const {instance} = start({
+			components: {enabled: true},
+			config: {external_plugins: {syplugins: '/custom/sy.js'}},
+		});
+
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.external_plugins.syplugins).toBe('/custom/sy.js');
+	});
+
+	it('does not load the plugin without a sy feature', async () => {
+		const {instance} = start();
+
+		await instance.start();
+		await flush();
+
+		const init = hugerte.__calls[0].init;
+		expect(init.sy).toBeUndefined();
+		expect(init.external_plugins).toBeUndefined();
+		expect(init.plugins).toBeUndefined();
+	});
+});
+
 describe('events and dirty state', () => {
 	it('marks the instance dirty on the HugeRTE change event', async () => {
 		const {instance} = start();

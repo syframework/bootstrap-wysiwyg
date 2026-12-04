@@ -948,6 +948,44 @@
 		return adapter;
 	}
 
+	/** `true` when a consumer asked for one of the `sy*` features. */
+	function wantsSyPlugins(options, context) {
+		if (options.components.enabled) return true;
+		if (options.translateUrl) return true;
+		if (Object.keys(options.translations).length > 0) return true;
+		if (Object.keys(context.componentSlots).length > 0) return true;
+		if (Object.keys(context.renderedComponents).length > 0) return true;
+		return options.extraPlugins.some(function (name) {
+			return name === 'sycomponent' || name === 'sytranslate' || name === 'sywidget';
+		});
+	}
+
+	/**
+	 * `syplugins.js` URL, versioned like the CKEditor plugins (C112) and made
+	 * absolute.
+	 *
+	 * HugeRTE resolves a relative `external_plugins` URL against `base_url`,
+	 * so a CDN `base_url` would ask the CDN for our plugin (found by the
+	 * browser check: `ERR_BLOCKED_BY_ORB`).
+	 */
+	function syPluginsUrl(options) {
+		if (!options.assets.plugins) return '';
+		var url = absoluteUrl(options.assets.plugins.replace(/\/+$/, '') + '/hugerte/syplugins.js', baseUrl());
+		if (SCRIPT_VERSION) url += (url.indexOf('?') === -1 ? '?' : '&') + 'v=' + SCRIPT_VERSION;
+		return url;
+	}
+
+	/** Append an item to a `plugins` option that may be a string or a list. */
+	function appendPlugin(config, name) {
+		if (Array.isArray(config.plugins)) {
+			if (config.plugins.indexOf(name) === -1) config.plugins.push(name);
+			return;
+		}
+		var current = typeof config.plugins === 'string' ? config.plugins.trim() : '';
+		if (current.split(/[\s,]+/).indexOf(name) !== -1) return;
+		config.plugins = current === '' ? name : current + ' ' + name;
+	}
+
 	var hugerteDriver = {
 		name: 'hugerte',
 		label: 'HugeRTE',
@@ -986,6 +1024,30 @@
 						});
 					});
 				});
+			}
+
+			// The `sy*` features ship as one HugeRTE plugin (Lot 3): the
+			// engine passes them one `sy` object, so the plugin never reads a
+			// neutral option name itself.
+			if (wantsSyPlugins(options, context)) {
+				config.sy = {
+					components: clone(options.components),
+					slots: clone(context.componentSlots),
+					rendered: clone(context.renderedComponents),
+					translations: clone(options.translations),
+					translateUrl: options.translateUrl,
+					translateLang: options.translateLang,
+					labels: clone(options.translateLabels)
+				};
+				var url = syPluginsUrl(options);
+				if (url !== '') {
+					config.external_plugins = config.external_plugins || {};
+					if (config.external_plugins.syplugins === undefined) config.external_plugins.syplugins = url;
+					appendPlugin(config, 'syplugins');
+					if (typeof config.toolbar === 'string' && !/(^|[\s,])sytranslate([\s,]|$)/.test(config.toolbar)) {
+						config.toolbar += ' | sytranslate';
+					}
+				}
 			}
 
 			if (config.promotion === undefined) config.promotion = false;
