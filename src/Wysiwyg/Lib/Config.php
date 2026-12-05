@@ -111,6 +111,9 @@ class Config {
 			'imageClass'      => self::string($raw, 'image-class', ''),
 			'imageStripStyle' => self::bool($raw, 'image-strip-style', false),
 			'blocksIndent'    => self::bool($raw, 'blocks-indent', false),
+			// left, center, right, justify: Bootstrap classes instead of the
+			// inline `style` that `HtmlSanitizer` drops on save.
+			'alignClasses'    => self::alignClasses($raw),
 
 			// Components
 			'components' => $components,
@@ -124,6 +127,23 @@ class Config {
 			'autosave'        => self::autosave($raw),
 			'assets'          => $assets,
 		]);
+	}
+
+	/**
+	 * `align-classes`: up to four classes for left, center, right, justify.
+	 *
+	 * @param array $raw
+	 * @return string[]
+	 */
+	private static function alignClasses(array $raw) {
+		$classes = self::stringList($raw, 'align-classes', []);
+		if (count($classes) > 4) {
+			throw new InvalidArgumentException('align-classes accepts at most 4 entries (left, center, right, justify)');
+		}
+		foreach ($classes as $class) {
+			if (trim($class) === '') throw new InvalidArgumentException('align-classes must not contain an empty class');
+		}
+		return $classes;
 	}
 
 	/**

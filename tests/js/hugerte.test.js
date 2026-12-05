@@ -131,6 +131,80 @@ describe('configuration', () => {
 		expect(init.plugins).toBe('code');
 	});
 
+	it('derives base_url and theme_url from the editor script', async () => {
+		const {instance} = start({
+			assets: {
+				engine: '/assets/js/wysiwyg.js',
+				ckeditorJs: 'https://cdn.jsdelivr.net/npm/hugerte@1.0.15/hugerte.min.js',
+				ckeditorRoot: '/assets/ckeditor',
+				plugins: '/assets/js/plugins',
+			},
+		});
+
+		await instance.start();
+		await flush();
+
+		const init = hugerte.__calls[0].init;
+		expect(init.base_url).toBe('https://cdn.jsdelivr.net/npm/hugerte@1.0.15');
+		expect(init.theme_url).toBe('https://cdn.jsdelivr.net/npm/hugerte@1.0.15/themes/silver/theme.min.js');
+	});
+
+	it('keeps an explicit base_url and theme_url', async () => {
+		const {instance} = start({
+			config: {base_url: '/assets/hugerte', theme_url: '/assets/hugerte/themes/silver/theme.min.js'},
+		});
+
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.base_url).toBe('/assets/hugerte');
+		expect(hugerte.__calls[0].init.theme_url).toBe('/assets/hugerte/themes/silver/theme.min.js');
+	});
+
+	it('turns align-classes into HugeRTE formats, never inline styles', async () => {
+		const {instance} = start({
+			alignClasses: ['text-start', 'text-center', 'text-end', 'text-justify'],
+		});
+
+		await instance.start();
+		await flush();
+
+		const formats = hugerte.__calls[0].init.formats;
+		expect(formats.alignleft).toEqual({selector: 'p,h1,h2,h3,h4,h5,h6,td,th,div,ul,ol,li', classes: 'text-start'});
+		expect(formats.aligncenter.classes).toBe('text-center');
+		expect(formats.alignright.classes).toBe('text-end');
+		expect(formats.alignjustify.classes).toBe('text-justify');
+		expect(JSON.stringify(formats)).not.toContain('text-align');
+	});
+
+	it('keeps the consumer formats and skips the mapping', async () => {
+		const {instance} = start({
+			alignClasses: ['text-start'],
+			config: {formats: {alignleft: {selector: 'p', classes: 'ma-classe'}}},
+		});
+
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.formats).toEqual({alignleft: {selector: 'p', classes: 'ma-classe'}});
+	});
+
+	it('wires the save button onto the engine save', async () => {
+		const {instance, net} = start({saveUrl: '/editor/article/save'});
+
+		await instance.start();
+		await flush();
+
+		const callback = hugerte.__calls[0].init.save_onsavecallback;
+		expect(typeof callback).toBe('function');
+
+		callback();
+		await flush();
+
+		expect(net.calls.filter((call) => call.method === 'POST')).toHaveLength(1);
+		expect(net.calls.find((call) => call.method === 'POST').url).toBe('/editor/article/save');
+	});
+
 	it('flattens the neutral template lists, dropping the screenshot', async () => {
 		const list = {
 			name: 'bootstrap-article',

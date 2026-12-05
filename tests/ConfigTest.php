@@ -68,11 +68,25 @@ class ConfigTest extends TestCase {
 			'image-class'       => 'img-fluid',
 			'image-strip-style' => true,
 			'blocks-indent'     => true,
+			'align-classes'     => ['text-start', 'text-center', 'text-end', 'text-justify'],
 		]))->toArray();
 
 		$this->assertSame('img-fluid', $config['imageClass']);
 		$this->assertTrue($config['imageStripStyle']);
 		$this->assertTrue($config['blocksIndent']);
+		$this->assertSame(['text-start', 'text-center', 'text-end', 'text-justify'], $config['alignClasses']);
+	}
+
+	public function testAlignClassesRejectsMoreThanFourEntries() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('align-classes');
+		Config::resolve($this->options(['align-classes' => ['a', 'b', 'c', 'd', 'e']]));
+	}
+
+	public function testAlignClassesRejectsAnEmptyClass() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('align-classes');
+		Config::resolve($this->options(['align-classes' => ['text-start', ' ']]));
 	}
 
 	/**
