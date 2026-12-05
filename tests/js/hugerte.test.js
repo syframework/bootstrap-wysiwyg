@@ -131,6 +131,36 @@ describe('configuration', () => {
 		expect(init.plugins).toBe('code');
 	});
 
+	it('derives base_url and theme_url from the editor script', async () => {
+		const {instance} = start({
+			assets: {
+				engine: '/assets/js/wysiwyg.js',
+				ckeditorJs: 'https://cdn.jsdelivr.net/npm/hugerte@1.0.15/hugerte.min.js',
+				ckeditorRoot: '/assets/ckeditor',
+				plugins: '/assets/js/plugins',
+			},
+		});
+
+		await instance.start();
+		await flush();
+
+		const init = hugerte.__calls[0].init;
+		expect(init.base_url).toBe('https://cdn.jsdelivr.net/npm/hugerte@1.0.15');
+		expect(init.theme_url).toBe('https://cdn.jsdelivr.net/npm/hugerte@1.0.15/themes/silver/theme.min.js');
+	});
+
+	it('keeps an explicit base_url and theme_url', async () => {
+		const {instance} = start({
+			config: {base_url: '/assets/hugerte', theme_url: '/assets/hugerte/themes/silver/theme.min.js'},
+		});
+
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.base_url).toBe('/assets/hugerte');
+		expect(hugerte.__calls[0].init.theme_url).toBe('/assets/hugerte/themes/silver/theme.min.js');
+	});
+
 	it('turns align-classes into HugeRTE formats, never inline styles', async () => {
 		const {instance} = start({
 			alignClasses: ['text-start', 'text-center', 'text-end', 'text-justify'],

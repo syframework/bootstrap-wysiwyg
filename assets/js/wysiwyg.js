@@ -98,6 +98,8 @@
 		},
 		assets: {
 			engine: '',
+			editorJs: '',
+			// Deprecated alias sent by 1.x PHP (`assets.ckeditor-js`).
 			ckeditorJs: '',
 			ckeditorRoot: '',
 			plugins: ''
@@ -1050,6 +1052,19 @@
 						config.toolbar += ' | sytranslate';
 					}
 				}
+			}
+
+			// A HugeRTE distribution keeps `themes/`, `skins/`, `langs/`,
+			// `plugins/` next to `hugerte.min.js`: the CDN base and the theme
+			// are derived from `assets.editor-js`, so a consumer only names
+			// its script (CDN or self-hosted, same layout).
+			if (config.base_url === undefined) {
+				var script = options.assets.editorJs || options.assets.ckeditorJs || '';
+				var slash = script.lastIndexOf('/');
+				if (slash > 0) config.base_url = script.slice(0, slash);
+			}
+			if (config.theme_url === undefined && config.base_url !== undefined) {
+				config.theme_url = config.base_url + '/themes/silver/theme.min.js';
 			}
 
 			// Alignment writes a class, never `style`: `HtmlSanitizer` runs

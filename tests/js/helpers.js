@@ -47,6 +47,7 @@ export const BASE_OPTIONS = {
 	autosave: {interval: 0, onBlur: false, onDialogClose: false},
 	assets: {
 		engine: '/assets/js/wysiwyg.js',
+		editorJs: '/assets/ckeditor/ckeditor.js',
 		ckeditorJs: '/assets/ckeditor/ckeditor.js',
 		ckeditorRoot: '/assets/ckeditor',
 		plugins: '/assets/js/plugins',
