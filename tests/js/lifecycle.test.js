@@ -4,16 +4,26 @@
  */
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {installCkeditor} from './stubs/ckeditor.js';
+import {createFakeDriver} from './stubs/driver.js';
 import {cleanup, createInstance, createNet, destroyAll, flush, mount, recordEvents} from './helpers.js';
 
+// The lifecycle belongs to the engine core, so these tests run on the fake
+// driver: no editor library is installed, and the driver seam is the only
+// thing `SyWysiwyg` depends on (Lot 1.4).
 let events;
+let fake;
 
 beforeEach(() => {
 	cleanup();
-	installCkeditor();
+	delete window.CKEDITOR;
+	fake = createFakeDriver();
 	events = recordEvents(['ready', 'start', 'change', 'save', 'saved', 'error', 'stopped', 'destroyed']);
 });
+
+/** `createInstance` with the fake driver already injected. */
+function mountInstance(element, overrides, dependencies = {}) {
+	return createInstance(element, overrides, {driver: fake.driver, ...dependencies});
+}
 
 afterEach(() => {
 	destroyAll();
@@ -24,7 +34,7 @@ afterEach(() => {
 describe('start', () => {
 	it('fires ready before start and captures the pre-load HTML', async () => {
 		const element = mount('article-content', '<p>page</p><ins class="adsbygoogle">ad</ins>');
-		const instance = createInstance(element, {
+		const instance = mountInstance(element, {
 			loadUrl: '/api/article',
 			loadData: {id: 1},
 		}, {net: createNet({get: () => ({ok: true, status: 200, data: {status: 'ok', content: '<p>loaded</p>'}})})});
@@ -35,12 +45,12 @@ describe('start', () => {
 		expect(events.events.map((event) => event.name).slice(0, 2)).toEqual(['ready', 'start']);
 		expect(events.of('start')[0].detail.originalHtml).toContain('adsbygoogle');
 		expect(element.innerHTML).toBe('<p>loaded</p>');
-		expect(window.CKEDITOR.instances['article-content'].getData()).toBe('<p>loaded</p>');
+		expect(fake.adapter().getData()).toBe('<p>loaded</p>');
 	});
 
 	it('prefers the load-url source over the rendered snapshot', async () => {
 		const element = mount('article-content', '<p>page</p><ins class="adsbygoogle">ad</ins>');
-		const instance = createInstance(element, {
+		const instance = mountInstance(element, {
 			content: '<p>page-load snapshot</p>',
 			loadUrl: '/api/article',
 		}, {net: createNet({
@@ -50,7 +60,7 @@ describe('start', () => {
 		await instance.start();
 		await flush();
 
-		expect(window.CKEDITOR.instances['article-content'].getData()).toBe('<p>database</p>');
+		expect(fake.adapter().getData()).toBe('<p>database</p>');
 		expect(element.innerHTML).not.toContain('adsbygoogle');
 		expect(element.innerHTML).not.toContain('page-load snapshot');
 	});
@@ -60,7 +70,7 @@ describe('start', () => {
 		// rendered article. A failed source load must not turn that markup into
 		// editable content: the editor stays closed.
 		const element = mount('article-content', '<p>article</p><ins class="adsbygoogle">ad</ins>');
-		const instance = createInstance(element, {
+		const instance = mountInstance(element, {
 			loadUrl: '/api/article',
 		}, {net: createNet({
 			get: () => ({ok: false, status: 500, data: {status: 'ko', message: 'Database error'}}),
@@ -70,7 +80,7 @@ describe('start', () => {
 		await flush();
 
 		expect(instance.isStarted()).toBe(false);
-		expect(window.CKEDITOR.instances['article-content']).toBeUndefined();
+		expect(fake.adapter()).toBeUndefined();
 		expect(element.innerHTML).toContain('adsbygoogle');
 		expect(events.of('error')).toHaveLength(1);
 		expect(events.of('error')[0].detail.retryable).toBe(true);
@@ -79,7 +89,7 @@ describe('start', () => {
 
 	it('keeps a 5xx HTML load retryable', async () => {
 		const element = mount('article-content', '<p>article</p><ins class="adsbygoogle">ad</ins>');
-		const instance = createInstance(element, {
+		const instance = mountInstance(element, {
 			loadUrl: '/api/article',
 		}, {net: createNet({
 			get: () => ({ok: false, status: 503, data: null, invalid: true}),
@@ -95,7 +105,7 @@ describe('start', () => {
 
 	it('refuses a successful load response without content', async () => {
 		const element = mount('article-content', '<p>article</p><ins class="adsbygoogle">ad</ins>');
-		const instance = createInstance(element, {
+		const instance = mountInstance(element, {
 			loadUrl: '/api/article',
 		}, {net: createNet({
 			get: () => ({ok: true, status: 200, data: {status: 'ok'}}),
@@ -105,21 +115,21 @@ describe('start', () => {
 		await flush();
 
 		expect(instance.isStarted()).toBe(false);
-		expect(window.CKEDITOR.instances['article-content']).toBeUndefined();
+		expect(fake.adapter()).toBeUndefined();
 		expect(events.of('error')[0].detail.retryable).toBe(false);
 		expect(events.of('error')[0].detail.message).toContain('no content');
 	});
 
 	it('uses the server snapshot instead of the page DOM when there is no load-url', async () => {
 		const element = mount('article-content', '<p>article</p><ins class="adsbygoogle">ad</ins>');
-		const instance = createInstance(element, {
+		const instance = mountInstance(element, {
 			content: '<p>server snapshot</p>',
 		}, {net: createNet({})});
 
 		await instance.start();
 		await flush();
 
-		const editor = window.CKEDITOR.instances['article-content'];
+		const editor = fake.adapter();
 		expect(editor.getData()).toBe('<p>server snapshot</p>');
 		expect(element.innerHTML).not.toContain('adsbygoogle');
 	});
@@ -129,7 +139,7 @@ describe('start', () => {
 			get: () => ({ok: true, status: 200, data: {status: 'ok', content: '<p>loaded</p>', csrf: 'fresh'}}),
 		});
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {
+		const instance = mountInstance(element, {
 			loadUrl: '/api/article',
 			saveUrl: '/api/article',
 			csrf: 'stale',
@@ -143,7 +153,7 @@ describe('start', () => {
 	});
 
 	it('reports a missing element instead of throwing', async () => {
-		const instance = createInstance(null, {}, {net: createNet({})});
+		const instance = mountInstance(null, {}, {net: createNet({})});
 
 		await instance.start();
 		await flush();
@@ -152,9 +162,9 @@ describe('start', () => {
 		expect(events.of('error')[0].detail.message).toContain('not found');
 	});
 
-	it('makes an inline element contenteditable before CKEditor starts', async () => {
+	it('makes an inline element contenteditable before the driver mounts', async () => {
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {}, {net: createNet({})});
+		const instance = mountInstance(element, {}, {net: createNet({})});
 
 		expect(element.getAttribute('contenteditable')).toBeNull();
 
@@ -162,7 +172,7 @@ describe('start', () => {
 		await flush();
 
 		expect(element.getAttribute('contenteditable')).toBe('true');
-		expect(window.CKEDITOR.__calls[0].element.getAttribute('contenteditable')).toBe('true');
+		expect(fake.calls.mount[0].element.getAttribute('contenteditable')).toBe('true');
 
 		await instance.stop({save: false});
 		await flush();
@@ -172,7 +182,7 @@ describe('start', () => {
 
 	it('keeps the instance registered so start can run again after stop', async () => {
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {}, {net: createNet({})});
+		const instance = mountInstance(element, {}, {net: createNet({})});
 
 		await instance.start();
 		await flush();
@@ -187,19 +197,19 @@ describe('start', () => {
 
 		expect(instance.isStarted()).toBe(true);
 		expect(element.getAttribute('contenteditable')).toBe('true');
-		expect(window.CKEDITOR.__calls.length).toBe(2);
+		expect(fake.calls.mount.length).toBe(2);
 	});
 });
 
 describe('save', () => {
 	it('stores lastSaved as an object and emits saved', async () => {
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {saveUrl: '/api/article'},
+		const instance = mountInstance(element, {saveUrl: '/api/article'},
 			{net: createNet({post: () => ({ok: true, status: 200, data: {status: 'ok', content: '<p>server</p>'}})})});
 
 		await instance.start();
 		await flush();
-		window.CKEDITOR.instances['article-content'].setData('<p>edited</p>');
+		fake.adapter().setData('<p>edited</p>');
 		await instance.save();
 
 		expect(instance.getLastSaved()).toEqual({content: '<p>server</p>'});
@@ -209,12 +219,12 @@ describe('save', () => {
 
 	it('falls back to editor.getData() when the response carries no content', async () => {
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {saveUrl: '/api/article'},
+		const instance = mountInstance(element, {saveUrl: '/api/article'},
 			{net: createNet({post: () => ({ok: true, status: 200, data: {status: 'ok'}})})});
 
 		await instance.start();
 		await flush();
-		window.CKEDITOR.instances['article-content'].setData('<p>edited</p>');
+		fake.adapter().setData('<p>edited</p>');
 		await instance.save();
 
 		expect(instance.getLastSaved().content).toBe('<p>edited</p>');
@@ -222,12 +232,12 @@ describe('save', () => {
 
 	it('keeps the instance recoverable after a fatal save', async () => {
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {saveUrl: '/api/article'},
+		const instance = mountInstance(element, {saveUrl: '/api/article'},
 			{net: createNet({post: () => ({ok: false, status: 403, data: {status: 'ko', message: 'Forbidden'}})})});
 
 		await instance.start();
 		await flush();
-		const editor = window.CKEDITOR.instances['article-content'];
+		const editor = fake.adapter();
 		editor.setData('<p>edited</p>');
 		editor.fire('change');
 
@@ -248,12 +258,12 @@ describe('save', () => {
 describe('stop', () => {
 	it('saves, then restores the server content into the DOM', async () => {
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {saveUrl: '/api/article'},
+		const instance = mountInstance(element, {saveUrl: '/api/article'},
 			{net: createNet({post: () => ({ok: true, status: 200, data: {status: 'ok', content: '<p>server</p>'}})})});
 
 		await instance.start();
 		await flush();
-		const editor = window.CKEDITOR.instances['article-content'];
+		const editor = fake.adapter();
 		editor.setData('<p>edited</p>');
 		editor.fire('change');
 
@@ -267,7 +277,7 @@ describe('stop', () => {
 
 	it('restores the original HTML when nothing was ever saved', async () => {
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {saveUrl: '/api/article'}, {net: createNet({})});
+		const instance = mountInstance(element, {saveUrl: '/api/article'}, {net: createNet({})});
 
 		await instance.start();
 		await flush();
@@ -281,12 +291,12 @@ describe('stop', () => {
 
 	it('keeps the editor open and the content dirty when the save is retryable', async () => {
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {saveUrl: '/api/article'},
+		const instance = mountInstance(element, {saveUrl: '/api/article'},
 			{net: createNet({post: () => ({ok: false, status: 503, data: null})})});
 
 		await instance.start();
 		await flush();
-		const editor = window.CKEDITOR.instances['article-content'];
+		const editor = fake.adapter();
 		editor.setData('<p>edited</p>');
 		editor.fire('change');
 
@@ -303,7 +313,7 @@ describe('stop', () => {
 describe('destroy', () => {
 	it('registers and unregisters the instance by element id', async () => {
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {}, {net: createNet({})});
+		const instance = mountInstance(element, {}, {net: createNet({})});
 
 		expect(window.SyWysiwyg.get('article-content')).toBe(instance);
 
@@ -316,7 +326,7 @@ describe('destroy', () => {
 
 	it('is idempotent and emits wysiwyg:destroyed once', async () => {
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {}, {net: createNet({})});
+		const instance = mountInstance(element, {}, {net: createNet({})});
 
 		await instance.start();
 		await flush();
@@ -333,14 +343,14 @@ describe('beforeunload', () => {
 		const add = vi.spyOn(window, 'addEventListener');
 		const remove = vi.spyOn(window, 'removeEventListener');
 
-		const first = createInstance(mount('a'), {id: 'a'}, {net: createNet({})});
-		const second = createInstance(mount('b'), {id: 'b'}, {net: createNet({})});
+		const first = mountInstance(mount('a'), {id: 'a'}, {net: createNet({})});
+		const second = mountInstance(mount('b'), {id: 'b'}, {net: createNet({})});
 		await first.start();
 		await second.start();
 		await flush();
 
-		window.CKEDITOR.instances.a.fire('change');
-		window.CKEDITOR.instances.b.fire('change');
+		fake.adapter('a').fire('change');
+		fake.adapter('b').fire('change');
 
 		const bound = add.mock.calls.filter(([name]) => name === 'beforeunload');
 		expect(bound).toHaveLength(1);
@@ -353,11 +363,11 @@ describe('beforeunload', () => {
 
 	it('does not bind when guardUnload is false', async () => {
 		const add = vi.spyOn(window, 'addEventListener');
-		const instance = createInstance(mount('c'), {id: 'c', guardUnload: false}, {net: createNet({})});
+		const instance = mountInstance(mount('c'), {id: 'c', guardUnload: false}, {net: createNet({})});
 
 		await instance.start();
 		await flush();
-		window.CKEDITOR.instances.c.fire('change');
+		fake.adapter('c').fire('change');
 
 		expect(add.mock.calls.filter(([name]) => name === 'beforeunload')).toHaveLength(0);
 	});
@@ -368,13 +378,13 @@ describe('autosave', () => {
 		vi.useFakeTimers();
 		const net = createNet({});
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {
+		const instance = mountInstance(element, {
 			saveUrl: '/api/article',
 			autosave: {interval: 1000, onBlur: false, onDialogClose: false},
 		}, {net});
 
 		await instance.start();
-		const editor = window.CKEDITOR.instances['article-content'];
+		const editor = fake.adapter();
 
 		// Clean editor: the timer must not post anything.
 		await vi.advanceTimersByTimeAsync(1000);
@@ -392,12 +402,12 @@ describe('autosave', () => {
 describe('event order (§2.3)', () => {
 	it('emits ready, start, change, save, saved, stopped in that order', async () => {
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {saveUrl: '/api/article'},
+		const instance = mountInstance(element, {saveUrl: '/api/article'},
 			{net: createNet({post: () => ({ok: true, status: 200, data: {status: 'ok', content: '<p>server</p>'}})})});
 
 		await instance.start();
 		await flush();
-		const editor = window.CKEDITOR.instances['article-content'];
+		const editor = fake.adapter();
 		editor.setData('<p>edited</p>');
 		editor.fire('change');
 
@@ -411,7 +421,7 @@ describe('event order (§2.3)', () => {
 	it('never emits saved before the response resolves', async () => {
 		let respond;
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {saveUrl: '/api/article'}, {
+		const instance = mountInstance(element, {saveUrl: '/api/article'}, {
 			net: {
 				getJson: () => Promise.resolve({ok: true, status: 200, data: null}),
 				postForm: () => new Promise((resolve) => { respond = resolve; }),
@@ -433,7 +443,7 @@ describe('event order (§2.3)', () => {
 
 	it('never emits saved on a refusal', async () => {
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {saveUrl: '/api/article'},
+		const instance = mountInstance(element, {saveUrl: '/api/article'},
 			{net: createNet({post: () => ({ok: false, status: 403, data: {status: 'ko', message: 'Forbidden'}})})});
 
 		await instance.start();
@@ -456,7 +466,7 @@ describe('csrf (§2.4)', () => {
 			},
 		});
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {saveUrl: '/api/article', csrf: 'token-0'}, {net});
+		const instance = mountInstance(element, {saveUrl: '/api/article', csrf: 'token-0'}, {net});
 
 		await instance.start();
 		await flush();
@@ -478,7 +488,7 @@ describe('csrf (§2.4)', () => {
 			post: () => ({ok: true, status: 200, data: {status: 'ok'}}),
 		});
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {
+		const instance = mountInstance(element, {
 			saveUrl: '/api/article',
 			csrf: 'stale',
 			csrfUrl: '/api/csrf',
@@ -502,7 +512,7 @@ describe('csrf (§2.4)', () => {
 			},
 		});
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {saveUrl: '/api/article'}, {net});
+		const instance = mountInstance(element, {saveUrl: '/api/article'}, {net});
 
 		await instance.start();
 		await flush();
@@ -518,11 +528,11 @@ describe('dirty state (§2.5)', () => {
 		const remove = vi.spyOn(window, 'removeEventListener');
 		const net = createNet({post: () => ({ok: true, status: 200, data: {status: 'ok', content: '<p>s</p>'}})});
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {saveUrl: '/api/article'}, {net});
+		const instance = mountInstance(element, {saveUrl: '/api/article'}, {net});
 
 		await instance.start();
 		await flush();
-		const editor = window.CKEDITOR.instances['article-content'];
+		const editor = fake.adapter();
 		editor.fire('change');
 
 		expect(events.of('change')).toHaveLength(1);
@@ -536,11 +546,11 @@ describe('dirty state (§2.5)', () => {
 	it('does not treat a programmatic setData as an edit', async () => {
 		const net = createNet({});
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {saveUrl: '/api/article'}, {net});
+		const instance = mountInstance(element, {saveUrl: '/api/article'}, {net});
 
 		await instance.start();
 		await flush();
-		window.CKEDITOR.instances['article-content'].setData('<p>set programmatically</p>');
+		fake.adapter().setData('<p>set programmatically</p>');
 
 		const result = await instance.stop();
 		await flush();
@@ -563,7 +573,7 @@ describe('lastSaved (D23)', () => {
 			},
 		});
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {saveUrl: '/api/article'}, {net});
+		const instance = mountInstance(element, {saveUrl: '/api/article'}, {net});
 
 		await instance.start();
 		await flush();
@@ -584,10 +594,10 @@ describe('resource hygiene (§3.5)', () => {
 		window.MutationObserver = observer;
 		try {
 			const element = mount('article-content', '<p>page</p>');
-			const instance = createInstance(element, {saveUrl: '/api/article'}, {net: createNet({})});
+			const instance = mountInstance(element, {saveUrl: '/api/article'}, {net: createNet({})});
 			await instance.start();
 			await flush();
-			const editor = window.CKEDITOR.instances['article-content'];
+			const editor = fake.adapter();
 			editor.fire('change');
 			await instance.save();
 			instance.destroy();
@@ -604,10 +614,10 @@ describe('resource hygiene (§3.5)', () => {
 		const onWindow = vi.spyOn(window, 'addEventListener');
 
 		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {saveUrl: '/api/article'}, {net: createNet({})});
+		const instance = mountInstance(element, {saveUrl: '/api/article'}, {net: createNet({})});
 		await instance.start();
 		await flush();
-		window.CKEDITOR.instances['article-content'].fire('change');
+		fake.adapter().fire('change');
 		await instance.save();
 		instance.destroy();
 		await flush();

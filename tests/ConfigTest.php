@@ -31,6 +31,7 @@ class ConfigTest extends TestCase {
 
 		$this->assertSame('article-content', $config['id']);
 		$this->assertSame('inline', $config['mode']);
+		$this->assertSame('auto', $config['driver']);
 		$this->assertTrue($config['container']);
 		$this->assertTrue($config['editable']);
 		$this->assertSame('', $config['content']);
@@ -45,13 +46,80 @@ class ConfigTest extends TestCase {
 		$this->assertTrue($config['normalizeEmptyBlocks']);
 		$this->assertNull($config['templates']);
 		$this->assertSame([], $config['templatesFiles']);
+		$this->assertSame([], $config['templatesJson']);
 		$this->assertSame([], $config['extraPlugins']);
 		$this->assertSame([], $config['removePlugins']);
+		$this->assertSame('', $config['imageClass']);
+		$this->assertFalse($config['imageStripStyle']);
+		$this->assertFalse($config['blocksIndent']);
 		$this->assertTrue($config['guardUnload']);
 		$this->assertFalse($config['components']['enabled']);
 		$this->assertArrayNotHasKey('reportOnly', $config['components']);
 		$this->assertSame(['interval' => 0, 'onBlur' => false, 'onDialogClose' => false], $config['autosave']);
 		$this->assertSame('same-origin', $config['request']['credentials']);
+	}
+
+	/**
+	 * Lot 1.1: presentation belongs to the engine, not to the consumer
+	 * `wysiwyg:ready` handler.
+	 */
+	public function testPresentationOptions() {
+		$config = Config::resolve($this->options([
+			'image-class'       => 'img-fluid',
+			'image-strip-style' => true,
+			'blocks-indent'     => true,
+		]))->toArray();
+
+		$this->assertSame('img-fluid', $config['imageClass']);
+		$this->assertTrue($config['imageStripStyle']);
+		$this->assertTrue($config['blocksIndent']);
+	}
+
+	/**
+	 * Lot 1.3: the neutral template list is a plain URL, independent of the
+	 * editor assets root, with `{LANG}` substituted like `templates-files`.
+	 */
+	public function testTemplatesJsonIsAListOfUrls() {
+		$config = Config::resolve($this->options([
+			'templates-json' => ['/assets/wysiwyg/templates/article/{LANG}.json'],
+		]))->toArray();
+
+		// tests/conf.php defines LANG = 'fr'.
+		$this->assertSame(['/assets/wysiwyg/templates/article/fr.json'], $config['templatesJson']);
+	}
+
+	public function testTemplatesJsonDoesNotRequireTheEditorRoot() {
+		$config = Config::resolve([
+			'element-id' => 'article-content',
+			'assets'     => ['engine' => '/assets/js/wysiwyg.js', 'ckeditor-js' => '/ckeditor.js'],
+			'templates-json' => ['/assets/wysiwyg/templates/article/fr.json'],
+		])->toArray();
+
+		$this->assertSame('/assets/wysiwyg/templates/article/fr.json', $config['templatesJson'][0]);
+	}
+
+	public function testTemplatesJsonMustBeAListOfStrings() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('templates-json');
+		Config::resolve($this->options(['templates-json' => ['a' => '/x.json']]));
+	}
+
+	public function testImageClassMustBeAString() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('image-class');
+		Config::resolve($this->options(['image-class' => ['img-fluid']]));
+	}
+
+	public function testImageStripStyleMustBeABoolean() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('image-strip-style');
+		Config::resolve($this->options(['image-strip-style' => 'yes']));
+	}
+
+	public function testBlocksIndentMustBeABoolean() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('blocks-indent');
+		Config::resolve($this->options(['blocks-indent' => 1]));
 	}
 
 	public function testElementIdIsRequired() {
@@ -80,10 +148,35 @@ class ConfigTest extends TestCase {
 		Config::resolve(['element-id' => 'article-content', 'assets' => ['ckeditor-js' => '/ckeditor.js']]);
 	}
 
-	public function testCkeditorJsIsRequired() {
+	public function testEditorJsIsRequired() {
 		$this->expectException(InvalidArgumentException::class);
-		$this->expectExceptionMessage('assets.ckeditor-js');
+		$this->expectExceptionMessage('assets.editor-js');
 		Config::resolve(['element-id' => 'article-content', 'assets' => ['engine' => '/wysiwyg.js']]);
+	}
+
+	/**
+	 * Lot 2: the editor script has a neutral name, and the CKEditor-branded
+	 * one stays accepted so a 1.x consumer keeps working.
+	 */
+	public function testEditorJsHasANeutralNameAndACkeditorAlias() {
+		$neutral = Config::resolve([
+			'element-id' => 'article-content',
+			'assets'     => ['engine' => '/wysiwyg.js', 'editor-js' => 'https://cdn.example/hugerte.min.js'],
+		])->toArray();
+		$this->assertSame('https://cdn.example/hugerte.min.js', $neutral['assets']['editorJs']);
+		$this->assertSame('https://cdn.example/hugerte.min.js', $neutral['assets']['ckeditorJs']);
+
+		$legacy = Config::resolve($this->options())->toArray();
+		$this->assertSame('https://cdn.ckeditor.com/4.22.1/full-all/ckeditor.js', $legacy['assets']['editorJs']);
+	}
+
+	public function testDriverDefaultsToAutoAndRejectsAnUnknownOne() {
+		$this->assertSame('auto', Config::resolve($this->options())->toArray()['driver']);
+		$this->assertSame('hugerte', Config::resolve($this->options(['driver' => 'hugerte']))->toArray()['driver']);
+
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('driver');
+		Config::resolve($this->options(['driver' => 'tinymce']));
 	}
 
 	/**

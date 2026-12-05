@@ -1,0 +1,171 @@
+/**
+ * Minimal HugeRTE stub (TinyMCE 6 API surface).
+ *
+ * It records the init object the engine hands to `hugerte.init()` and lets a
+ * test drive the editor the way the real library does: `fire(name)` for
+ * events, `getContent()` / `setContent()` for the content, `isDirty()` for the
+ * dirty flag. `init()` returns a promise of editors, exactly like HugeRTE.
+ */
+
+function clone(value) {
+	return JSON.parse(JSON.stringify(value));
+}
+
+/**
+ * Install a fresh stub on `window` and return its inspection API.
+ *
+ * @returns {{calls: Array, instances: Object, init: Function, __reset: Function}}
+ */
+export function installHugerte() {
+	const calls = [];
+	const instances = {};
+	const plugins = {};
+
+	function createEditor(init) {
+		const element = init.target || null;
+		const handlers = {};
+		const record = {init, element, editor: null};
+
+		const editor = {
+			id: element && element.id ? element.id : '',
+			init,
+			dirty: false,
+			removed: false,
+			dialogs: [],
+			notifications: [],
+			buttons: {},
+			selection: {
+				node: element,
+				getNode() {
+					return editor.selection.node;
+				},
+			},
+
+			dispatch(name, args) {
+				this.fire(name, args);
+				return this;
+			},
+
+			dom: {
+				getParent(node, selector, root) {
+					let current = node;
+					while (current && current !== root) {
+						if (current.nodeType === 1 && typeof current.matches === 'function' && current.matches(selector)) {
+							return current;
+						}
+						current = current.parentNode;
+					}
+					return null;
+				},
+			},
+
+			options: {
+				get(name) {
+					return init[name];
+				},
+			},
+
+			ui: {
+				registry: {
+					addButton(name, spec) {
+						editor.buttons[name] = spec;
+					},
+				},
+			},
+
+			windowManager: {
+				open(spec) {
+					editor.dialogs.push(spec);
+					return spec;
+				},
+			},
+
+			notificationManager: {
+				open(spec) {
+					editor.notifications.push(spec);
+				},
+			},
+
+			on(name, handler) {
+				(handlers[name] = handlers[name] || []).push(handler);
+				return this;
+			},
+
+			fire(name, event) {
+				(handlers[name] || []).slice().forEach((handler) => handler(event || {type: name, target: element}));
+				if (name === 'change') this.dirty = true;
+			},
+
+			getBody() {
+				return element;
+			},
+
+			getDoc() {
+				return document;
+			},
+
+			// Inline mode: the target element *is* the editor body, so the DOM
+			// is the single source of truth for the content.
+			getContent() {
+				return element ? element.innerHTML : '';
+			},
+
+			setContent(html) {
+				if (element) element.innerHTML = html;
+				this.fire('SetContent');
+			},
+
+			isDirty() {
+				return this.dirty;
+			},
+
+			setDirty(state) {
+				this.dirty = !!state;
+			},
+
+			insertContent(html) {
+				if (element) element.innerHTML += html;
+				this.fire('ExecCommand', {command: 'mceInsertContent'});
+			},
+
+			remove() {
+				this.removed = true;
+				delete instances[editor.id];
+			},
+
+		};
+
+		record.editor = editor;
+		// HugeRTE calls every registered plugin initializer once the editor
+		// exists, with `(editor, url)`, then fires `init` and `SetContent`
+		// for the initial content.
+		Object.keys(plugins).forEach((name) => plugins[name](editor, `/plugins/${name}.js`));
+		editor.fire('init');
+		editor.fire('SetContent');
+		calls.push(record);
+		if (editor.id) instances[editor.id] = editor;
+
+		return editor;
+	}
+
+	window.hugerte = {
+		PluginManager: {
+			add(name, initialize) {
+				plugins[name] = initialize;
+			},
+		},
+		__plugins: plugins,
+		init(init) {
+			const editor = createEditor(init);
+			return Promise.resolve([editor]);
+		},
+		__calls: calls,
+		__instances: instances,
+		__reset() {
+			calls.length = 0;
+			Object.keys(instances).forEach((key) => delete instances[key]);
+		},
+	};
+
+	return window.hugerte;
+}

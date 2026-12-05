@@ -1,0 +1,417 @@
+/**
+ * HugeRTE driver (Lot 2): the same lifecycle, driven by HugeRTE instead of
+ * CKEditor. `hugerte.init()` returns a promise of editors, so the adapter
+ * queues the engine subscriptions until the instance exists.
+ */
+
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {installCkeditor} from './stubs/ckeditor.js';
+import {installHugerte} from './stubs/hugerte.js';
+import {cleanup, createInstance, createNet, destroyAll, flush, mount, recordEvents} from './helpers.js';
+
+let events;
+let hugerte;
+
+beforeEach(() => {
+	cleanup();
+	delete window.CKEDITOR;
+	delete window.hugerte;
+	hugerte = installHugerte();
+	events = recordEvents(['ready', 'start', 'change', 'save', 'saved', 'error', 'stopped', 'destroyed']);
+});
+
+afterEach(() => {
+	destroyAll();
+	events.stop();
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
+
+function start(overrides = {}, routes = {}) {
+	const element = mount('article-content', '<p>page</p>');
+	const net = createNet(routes);
+	const instance = createInstance(element, {driver: 'hugerte', ...overrides}, {net});
+	return {element, net, instance};
+}
+
+describe('mount', () => {
+	it('initialises HugeRTE on the element and publishes its instance', async () => {
+		const {element, instance} = start();
+
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls).toHaveLength(1);
+		expect(hugerte.__calls[0].init.target).toBe(element);
+		expect(hugerte.__calls[0].init.inline).toBe(true);
+
+		const editor = hugerte.__instances['article-content'];
+		expect(events.of('ready')[0].detail.editor).toBe(editor);
+		expect(events.of('start')[0].detail.editor).toBe(editor);
+		expect(instance.isStarted()).toBe(true);
+		expect(instance.getEditor()).toBe(editor);
+	});
+
+	it('mounts a classic editor when the mode asks for it', async () => {
+		const {instance} = start({mode: 'classic'});
+
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.inline).toBe(false);
+	});
+
+	it('is picked by auto-detection when CKEditor is absent', async () => {
+		const element = mount('article-content', '<p>page</p>');
+		const instance = createInstance(element, {}, {net: createNet({})});
+
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls).toHaveLength(1);
+		expect(instance.isStarted()).toBe(true);
+	});
+
+	it('lets CKEditor win the auto-detection when both libraries are loaded', async () => {
+		installCkeditor();
+		const element = mount('article-content', '<p>page</p>');
+		const instance = createInstance(element, {}, {net: createNet({})});
+
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls).toHaveLength(0);
+		expect(window.CKEDITOR.__calls).toHaveLength(1);
+	});
+
+	it('reports a rejected init as a retryable start error', async () => {
+		window.hugerte.init = () => Promise.reject(new Error('plugin failed to load'));
+		const {instance} = start();
+
+		await instance.start();
+		await flush();
+
+		expect(instance.isStarted()).toBe(false);
+		expect(events.of('error')[0].detail.message).toBe('plugin failed to load');
+		expect(events.of('ready')).toHaveLength(0);
+	});
+});
+
+describe('configuration', () => {
+	it('maps the neutral ACF and empty-element options', async () => {
+		const {instance} = start({
+			allowedContent: {'@dtd': true},
+			preserveEmpty: ['span', 'i'],
+		});
+
+		await instance.start();
+		await flush();
+
+		const init = hugerte.__calls[0].init;
+		expect(init.valid_elements).toBe('*[*]');
+		expect(init.extended_valid_elements).toBe('span[*],i[*]');
+		expect(init.promotion).toBe(false);
+		expect(init.branding).toBe(false);
+	});
+
+	it('keeps the consumer configuration authoritative', async () => {
+		const {instance} = start({
+			allowedContent: {'@dtd': true},
+			preserveEmpty: ['span'],
+			config: {valid_elements: 'p[class]', promotion: true, plugins: 'code'},
+		});
+
+		await instance.start();
+		await flush();
+
+		const init = hugerte.__calls[0].init;
+		expect(init.valid_elements).toBe('p[class]');
+		expect(init.promotion).toBe(true);
+		expect(init.extended_valid_elements).toBe('span[*]');
+		expect(init.plugins).toBe('code');
+	});
+
+	it('flattens the neutral template lists, dropping the screenshot', async () => {
+		const list = {
+			name: 'bootstrap-article',
+			imagesPath: 'img/',
+			templates: [
+				{title: 'Article', description: 'Structure', image: 'article.gif', content: '<h1>Title</h1>'},
+				{title: '2 colonnes', description: '', image: 'two.gif', content: '<div class="row"></div>'},
+			],
+		};
+		const {instance} = start(
+			{templatesJson: ['/assets/wysiwyg/templates/article/fr.json']},
+			{get: () => ({ok: true, status: 200, data: list})},
+		);
+
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.templates).toEqual([
+			{title: 'Article', description: 'Structure', content: '<h1>Title</h1>'},
+			{title: '2 colonnes', description: '', content: '<div class="row"></div>'},
+		]);
+	});
+});
+
+describe('sy plugins (Lot 3)', () => {
+	it('registers syplugins with the versioned asset URL when components are on', async () => {
+		const {instance} = start({
+			components: {enabled: true, allowlist: ['Contact']},
+			config: {toolbar: 'bold | link'},
+		});
+
+		await instance.start();
+		await flush();
+
+		const init = hugerte.__calls[0].init;
+		expect(init.plugins).toContain('syplugins');
+		expect(init.external_plugins.syplugins).toContain('/assets/js/plugins/hugerte/syplugins.js');
+		expect(init.sy.components.enabled).toBe(true);
+		expect(init.sy.slots).toEqual({});
+		expect(init.toolbar).toBe('bold | link | sytranslate');
+	});
+
+	it('passes the translations, the endpoint and the labels', async () => {
+		const {instance} = start({
+			translations: {greeting: 'Bonjour'},
+			translateUrl: '/editor/content/translate',
+			translateLang: 'fr',
+			translateLabels: {add: 'Traduire'},
+			config: {plugins: 'lists link'},
+		});
+
+		await instance.start();
+		await flush();
+
+		const init = hugerte.__calls[0].init;
+		expect(init.sy.translations).toEqual({greeting: 'Bonjour'});
+		expect(init.sy.translateUrl).toBe('/editor/content/translate');
+		expect(init.sy.translateLang).toBe('fr');
+		expect(init.sy.labels).toEqual({add: 'Traduire'});
+		expect(init.plugins).toBe('lists link syplugins');
+	});
+
+	it('keeps a consumer external_plugins entry', async () => {
+		const {instance} = start({
+			components: {enabled: true},
+			config: {external_plugins: {syplugins: '/custom/sy.js'}},
+		});
+
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.external_plugins.syplugins).toBe('/custom/sy.js');
+	});
+
+	it('does not load the plugin without a sy feature', async () => {
+		const {instance} = start();
+
+		await instance.start();
+		await flush();
+
+		const init = hugerte.__calls[0].init;
+		expect(init.sy).toBeUndefined();
+		expect(init.external_plugins).toBeUndefined();
+		expect(init.plugins).toBeUndefined();
+	});
+});
+
+describe('events and dirty state', () => {
+	it('marks the instance dirty on the HugeRTE change event', async () => {
+		const {instance} = start();
+		await instance.start();
+		await flush();
+
+		hugerte.__instances['article-content'].fire('change');
+
+		expect(instance.isDirty()).toBe(true);
+		expect(events.of('change')[0].detail.editor).toBe(hugerte.__instances['article-content']);
+	});
+
+	it('saves on blur only when configured', async () => {
+		const {net, instance} = start({saveUrl: '/api/article', autosave: {onBlur: true}});
+		await instance.start();
+		await flush();
+
+		const editor = hugerte.__instances['article-content'];
+		editor.fire('change');
+		editor.fire('blur');
+		await flush();
+
+		expect(net.calls.filter((call) => call.method === 'POST')).toHaveLength(1);
+	});
+
+	it('saves when a HugeRTE window closes', async () => {
+		const {net, instance} = start({saveUrl: '/api/article', autosave: {onDialogClose: true}});
+		await instance.start();
+		await flush();
+
+		const editor = hugerte.__instances['article-content'];
+		editor.fire('change');
+		editor.fire('CloseWindow');
+		await flush();
+
+		expect(net.calls.filter((call) => call.method === 'POST')).toHaveLength(1);
+	});
+
+	it('resets the HugeRTE dirty flag after a save', async () => {
+		const {instance} = start({saveUrl: '/api/article'});
+		await instance.start();
+		await flush();
+
+		const editor = hugerte.__instances['article-content'];
+		const reset = vi.spyOn(editor, 'setDirty');
+		editor.setContent('<p>edited</p>');
+		editor.fire('change');
+		await instance.save();
+
+		expect(reset).toHaveBeenCalledWith(false);
+		expect(instance.isDirty()).toBe(false);
+	});
+});
+
+describe('content', () => {
+	it('loads the server content and posts it back', async () => {
+		const {net, instance} = start(
+			{loadUrl: '/api/article', saveUrl: '/api/article'},
+			{get: () => ({ok: true, status: 200, data: {status: 'ok', content: '<p>server</p>'}})},
+		);
+		await instance.start();
+		await flush();
+
+		expect(instance.getData()).toBe('<p>server</p>');
+
+		await instance.save();
+
+		const post = net.calls.filter((call) => call.method === 'POST')[0];
+		expect(post.data.content).toBe('<p>server</p>');
+	});
+
+	it('applies image-class and strips the dialog dimensions', async () => {
+		const {instance} = start({imageClass: 'img-fluid', imageStripStyle: true});
+		await instance.start();
+		await flush();
+
+		const editor = hugerte.__instances['article-content'];
+		editor.setContent('<p><img src="/a.png" width="300" height="200" style="width: 300px; border: 0" class="rounded"></p>');
+
+		expect(editor.getBody().innerHTML).toContain('class="rounded img-fluid"');
+		expect(editor.getBody().innerHTML).not.toContain('width="300"');
+		expect(editor.getBody().innerHTML).toContain('style="border: 0"');
+
+		// The serialization goes through the same rule: `img-fluid` is added,
+		// `width` / `height` (attribute and CSS) disappear.
+		const event = {content: '<img src="/a.png" width="10" height="20" style="height: 20px">'};
+		editor.fire('GetContent', event);
+
+		expect(event.content).toBe('<img src="/a.png" class="img-fluid">');
+	});
+});
+
+describe('uploads and browse', () => {
+	it('uploads through CkFile with the json flag', async () => {
+		const fetchMock = vi.fn(async () => ({
+			ok: true,
+			status: 200,
+			text: async () => JSON.stringify({uploaded: 1, filename: 'a.png', url: '/upload/article/image/1/a.png'}),
+		}));
+		vi.stubGlobal('fetch', fetchMock);
+
+		const {instance} = start({upload: {...baseUpload(), image: {...baseUpload().image, upload: '/editor/article/upload'}}});
+		await instance.start();
+		await flush();
+
+		const handler = hugerte.__calls[0].init.images_upload_handler;
+		expect(typeof handler).toBe('function');
+
+		const url = await handler({blob: () => new Blob(['x']), filename: () => 'a.png'});
+
+		expect(url).toBe('/upload/article/image/1/a.png');
+		expect(fetchMock.mock.calls[0][0]).toBe('/editor/article/upload?json=');
+		expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+		expect(fetchMock.mock.calls[0][1].body.get('upload')).toBeTruthy();
+	});
+
+	it('rejects with the server message', async () => {
+		vi.stubGlobal('fetch', vi.fn(async () => ({
+			ok: true,
+			status: 200,
+			text: async () => JSON.stringify({uploaded: 0, error: {message: 'File extension not allowed'}}),
+		})));
+
+		const {instance} = start({upload: {...baseUpload(), image: {...baseUpload().image, upload: '/editor/article/upload'}}});
+		await instance.start();
+		await flush();
+
+		await expect(
+			hugerte.__calls[0].init.images_upload_handler({blob: () => new Blob(['x']), filename: () => 'a.exe'})
+		).rejects.toThrow('File extension not allowed');
+	});
+
+	it('answers the browse popup through postMessage', async () => {
+		const popup = {closed: false, close: vi.fn()};
+		const open = vi.spyOn(window, 'open').mockReturnValue(popup);
+
+		const {instance} = start({
+			upload: {...baseUpload(), image: {...baseUpload().image, browse: '/editor/article/browse'}},
+		});
+		await instance.start();
+		await flush();
+
+		const callback = vi.fn();
+		hugerte.__calls[0].init.file_picker_callback(callback, null, {filetype: 'image'});
+
+		expect(open).toHaveBeenCalled();
+		expect(open.mock.calls[0][0]).toContain('func-num=1');
+		expect(open.mock.calls[0][0]).toContain('/editor/article/browse');
+
+		const message = (data, source = popup, origin = window.location.origin) => {
+			const event = new Event('message');
+			Object.defineProperty(event, 'data', {value: data});
+			Object.defineProperty(event, 'source', {value: source});
+			Object.defineProperty(event, 'origin', {value: origin});
+			window.dispatchEvent(event);
+		};
+
+		// Another origin, another window and another message type are ignored.
+		message({type: 'sy-wysiwyg:file-selected', url: '/evil.png'}, popup, 'https://evil.example');
+		message({type: 'sy-wysiwyg:file-selected', url: '/other.png'}, {other: true});
+		message({type: 'other'}, popup);
+		expect(callback).not.toHaveBeenCalled();
+
+		message({type: 'sy-wysiwyg:file-selected', url: '/upload/a.png', title: 'a.png'});
+
+		expect(callback).toHaveBeenCalledWith('/upload/a.png', {title: 'a.png'});
+		expect(popup.close).toHaveBeenCalled();
+	});
+});
+
+describe('teardown', () => {
+	it('removes the HugeRTE editor and its message listener', async () => {
+		const popup = {closed: false, close: vi.fn()};
+		vi.spyOn(window, 'open').mockReturnValue(popup);
+		const remove = vi.spyOn(window, 'removeEventListener');
+
+		const {instance} = start({
+			upload: {...baseUpload(), image: {...baseUpload().image, browse: '/editor/article/browse'}},
+		});
+		await instance.start();
+		await flush();
+
+		hugerte.__calls[0].init.file_picker_callback(vi.fn(), null, {filetype: 'image'});
+		instance.destroy();
+
+		expect(hugerte.__instances['article-content']).toBeUndefined();
+		expect(remove.mock.calls.filter(([name]) => name === 'message')).toHaveLength(1);
+	});
+});
+
+/** The upload block of BASE_OPTIONS, copied so a test can override one URL. */
+function baseUpload() {
+	return {
+		image: {browse: null, upload: null, mode: 'ajax', window: {width: 400, height: 400}},
+		file: {browse: null, upload: null, mode: 'ajax', window: {width: 400, height: 400}},
+	};
+}

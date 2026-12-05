@@ -34,9 +34,10 @@ class Editor extends WebComponent {
 
 		if (!$this->config->editable()) return;
 
-		// D19 bis: CKEditor first, the engine second. Both at the bottom, so the
-		// inline call below runs after the two files are parsed and executed.
-		$this->addJsLink($this->config->asset('ckeditorJs'), ['position' => self::JS_BOTTOM]);
+		// The driver library first (`assets.editor-js`: CKEditor 4 or HugeRTE),
+		// the engine second. Both at the bottom, so the inline call below runs
+		// after the two files are parsed and executed.
+		$this->addJsLink($this->config->asset('editorJs'), ['position' => self::JS_BOTTOM]);
 		$this->addJsLink($this->engineUrl(), ['position' => self::JS_BOTTOM]);
 
 		// addJsLink() emits `defer` scripts: the inline call must wait for
