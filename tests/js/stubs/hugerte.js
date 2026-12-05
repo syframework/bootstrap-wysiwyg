@@ -16,7 +16,8 @@ function clone(value) {
  *
  * @returns {{calls: Array, instances: Object, init: Function, __reset: Function}}
  */
-export function installHugerte() {
+export function installHugerte(options = {}) {
+	const withIcons = options.icons !== false;
 	const calls = [];
 	const instances = {};
 	const plugins = {};
@@ -77,9 +78,11 @@ export function installHugerte() {
 					addButton(name, spec) {
 						editor.buttons[name] = spec;
 					},
-					addIcon(name, svg) {
-						editor.icons[name] = svg;
-					},
+					...(withIcons ? {
+						addIcon(name, svg) {
+							editor.icons[name] = svg;
+						},
+					} : {}),
 					addMenuItem(name, spec) {
 						editor.menuItems[name] = spec;
 					},

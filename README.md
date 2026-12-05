@@ -249,14 +249,15 @@ slots, rendered HTML, translations, `translate-url`, `translate-lang`, labels.
 | `data-sylock="attributes"` | a snapshot in `data-sylock-attributes`, editing allowed inside | the original attributes |
 | `data-sylock="html"` | `contenteditable="false"`, `.mceNonEditable` | the block, without either marker |
 
-`sytranslate` adds a **Traduire** toolbar button: it inserts a new slot at the
-selection, or edits the slot under the caret (prefilled), POSTs `key`, `value`
+`sytranslate` adds a toolbar button (icon only, tooltip *Insert a translation*):
+it inserts a new slot at the selection, or edits the slot under the caret
+(prefilled), POSTs `key`, `value`
 and `lang` to `translate-url`, updates every occurrence and reports a refusal
 in a HugeRTE notification instead of losing the value.
 
-`sycomponent` ships its own dialog, driven by the catalogue: the **Composant**
-toolbar button inserts, a double click and the context-menu entry
-(*Modifier le composant*) edit. The catalogue comes from `components.metadata`
+`sycomponent` ships its own dialog, driven by the catalogue: its toolbar button
+(icon only, tooltip *Insérer un composant*) inserts, a double click and the
+context-menu entry (*Modifier le composant*) edit. The catalogue comes from `components.metadata`
 (embedded by `Config` when there is no endpoint) or `components.metadataUrl`
 (`{components: {Class: {label, slot, parameters}}}`); one field is rendered per
 constructor parameter (`string`, `text`, `int`, `float`, `bool`, `array`,

@@ -16,8 +16,8 @@ let hugerte;
 let editor;
 
 /** Boot the plugin against a fresh stub and mount one editor. */
-function boot(sy = {}, html = '<p>page</p>') {
-	hugerte = installHugerte();
+function boot(sy = {}, html = '<p>page</p>', stubOptions = {}) {
+	hugerte = installHugerte(stubOptions);
 	window.eval(sypluginsSource);
 
 	const element = document.createElement('div');
@@ -220,12 +220,13 @@ describe('translations', () => {
 		expect(serialize()).toBe('<div data-sycomponent="Contact" data-sycomponent-args="">{"greeting"}</div>');
 	});
 
-	it('registers the sytranslate toolbar button with its icon', async () => {
+	it('registers an icon-only sytranslate button', async () => {
 		await boot(sy);
 
 		expect(editor.buttons.sytranslate).toBeDefined();
 		expect(editor.buttons.sytranslate.icon).toBe('sytranslate');
-		expect(editor.buttons.sytranslate.text).toBe('Traduire');
+		expect(editor.buttons.sytranslate.text).toBeUndefined();
+		expect(editor.buttons.sytranslate.tooltip).toBe('Insert a translation');
 		expect(editor.icons.sytranslate).toContain('<svg');
 		expect(editor.icons.sytranslate).toContain('currentColor');
 	});
@@ -357,15 +358,24 @@ describe('component dialog', () => {
 		return {posts, mock};
 	}
 
-	it('registers the sycomponent toolbar button with its icon', async () => {
+	it('registers an icon-only sycomponent button', async () => {
 		await boot(sy);
 
 		expect(editor.buttons.sycomponent).toBeDefined();
 		expect(editor.buttons.sycomponent.icon).toBe('sycomponent');
-		// A menu entry or a registry without icons still has a label.
-		expect(editor.buttons.sycomponent.text).toBe('Composant');
+		// HugeRTE renders `icon` *and* `text`: keeping both would widen the
+		// button, the tooltip carries the label.
+		expect(editor.buttons.sycomponent.text).toBeUndefined();
+		expect(editor.buttons.sycomponent.tooltip).toBe('Insérer un composant');
 		expect(editor.icons.sycomponent).toContain('<svg');
 		expect(editor.icons.sycomponent).toContain('currentColor');
+	});
+
+	it('falls back to a label when the registry has no addIcon', async () => {
+		await boot(sy, '<p>page</p>', {icons: false});
+
+		expect(editor.buttons.sycomponent.icon).toBeUndefined();
+		expect(editor.buttons.sycomponent.text).toBe('Composant');
 	});
 
 	it('uses the metadata to build one field per constructor parameter', async () => {

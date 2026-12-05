@@ -484,15 +484,16 @@
 
 		registerIcons(registry);
 		if (typeof registry.addButton === 'function') {
-			registry.addButton('sycomponent', {
-				icon: 'sycomponent',
-				// Kept for a menu entry or a registry without the icon.
-				text: 'Composant',
-				tooltip: 'Insérer un composant',
-				onAction: function () {
-					insertComponentDialog(editor);
-				}
-			});
+			// HugeRTE renders `icon` *and* `text` when both are set: a label
+			// would widen the button. The icon alone, with a tooltip, matches
+			// the native buttons; `text` is only the fallback for a registry
+			// without `addIcon()`.
+			var popup = {tooltip: 'Insérer un composant', onAction: function () {
+				insertComponentDialog(editor);
+			}};
+			if (typeof registry.addIcon === 'function') popup.icon = 'sycomponent';
+			else popup.text = 'Composant';
+			registry.addButton('sycomponent', popup);
 		}
 
 		editor.on('dblclick', function (event) {
@@ -507,15 +508,14 @@
 		if (!sy.translations || typeof sy.translations !== 'object') return;
 		var text = labels(editor);
 
-		registerIcons(editor.ui.registry);
-		editor.ui.registry.addButton('sytranslate', {
-			icon: 'sytranslate',
-			text: 'Traduire',
-			tooltip: text.add,
-			onAction: function () {
-				openDialog(editor);
-			}
-		});
+		var registry = editor.ui.registry;
+		registerIcons(registry);
+		var popup = {tooltip: text.add, onAction: function () {
+			openDialog(editor);
+		}};
+		if (typeof registry.addIcon === 'function') popup.icon = 'sytranslate';
+		else popup.text = 'Traduire';
+		registry.addButton('sytranslate', popup);
 
 		// A double click on an existing span edits it, like the widget dialog.
 		editor.on('dblclick', function (event) {
