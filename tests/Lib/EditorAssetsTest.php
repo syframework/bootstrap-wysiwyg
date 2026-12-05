@@ -34,8 +34,25 @@ class EditorAssetsTest extends TestCase {
 		$this->assertStringEndsWith('/ckeditor.js', EditorAssets::js());
 	}
 
+	public function testHugerteIsThePinnedCdnBuild() {
+		$this->assertSame('https://cdn.jsdelivr.net/npm/hugerte@1.0.15/hugerte.min.js', EditorAssets::hugerte());
+	}
+
+	public function testHugerteConstantWins() {
+		$output = $this->runIsolated(
+			'define("HUGERTE_JS", "https://cdn.example/hugerte.min.js");'
+			. 'echo \\Sy\\Bootstrap\\Wysiwyg\\Lib\\EditorAssets::hugerte();'
+		);
+
+		$this->assertSame('https://cdn.example/hugerte.min.js', $output);
+	}
+
 	public function testRootDefaultsToWebRoot() {
 		$this->assertSame('/webroot/assets/ckeditor', EditorAssets::root());
+	}
+
+	public function testTemplatesDefaultsToWebRoot() {
+		$this->assertSame('/webroot/assets/wysiwyg/templates', EditorAssets::templates());
 	}
 
 	public function testPluginsDefaultsToWebRoot() {
@@ -56,9 +73,10 @@ class EditorAssetsTest extends TestCase {
 
 	public static function missingWebRootProvider() {
 		return [
-			'engine'  => ['engine'],
-			'root'    => ['root'],
-			'plugins' => ['plugins'],
+			'engine'    => ['engine'],
+			'root'      => ['root'],
+			'plugins'   => ['plugins'],
+			'templates' => ['templates'],
 		];
 	}
 

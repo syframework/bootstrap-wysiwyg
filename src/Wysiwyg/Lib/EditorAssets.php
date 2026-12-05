@@ -34,6 +34,22 @@ class EditorAssets {
 	}
 
 	/**
+	 * HugeRTE main script URL (MIT fork of TinyMCE 6, Lot 2).
+	 *
+	 * Pinned jsDelivr build: the POC validated 1.0.15, and the CDN avoids
+	 * vendoring a 1.5 MB tree in every project (`@sy install` only copies the
+	 * engine and its plugins). `WYSIWYG_EDITOR_JS` overrides both this URL and
+	 * the CKEditor one, so a project can self-host either driver.
+	 *
+	 * @return string
+	 */
+	public static function hugerte() {
+		if (defined('WYSIWYG_EDITOR_JS')) return WYSIWYG_EDITOR_JS;
+		if (defined('HUGERTE_JS')) return HUGERTE_JS;
+		return 'https://cdn.jsdelivr.net/npm/hugerte@1.0.15/hugerte.min.js';
+	}
+
+	/**
 	 * CKEditor 4 installation root (plugins, templates, skins).
 	 *
 	 * @return string
@@ -42,6 +58,21 @@ class EditorAssets {
 		if (defined('CKEDITOR_ROOT')) return CKEDITOR_ROOT;
 		self::requireWebRoot();
 		return WEB_ROOT . '/assets/ckeditor';
+	}
+
+	/**
+	 * Neutral template root (`templates-json` lists and their images).
+	 *
+	 * `@sy install` copies a package `assets/` directory under `<web>/assets`,
+	 * so the neutral root is `/assets/wysiwyg/templates` — independent of the
+	 * editor: a driver resolves the JSON `imagesPath` against the file URL.
+	 *
+	 * @return string
+	 */
+	public static function templates() {
+		if (defined('WYSIWYG_TEMPLATES')) return WYSIWYG_TEMPLATES;
+		self::requireWebRoot();
+		return WEB_ROOT . '/assets/wysiwyg/templates';
 	}
 
 	/**

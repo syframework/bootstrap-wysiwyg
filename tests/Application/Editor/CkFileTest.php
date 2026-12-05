@@ -178,6 +178,16 @@ class CkFileTest extends TestCase {
 		$this->assertSame(0, $this->harness([])->funcNum());
 	}
 
+	/**
+	 * Lot 1.2: `func-num` is the neutral alias a non-CKEditor driver sends,
+	 * and it wins over the CKEditor-branded parameter.
+	 */
+	public function testFuncNumAcceptsNeutralAlias() {
+		$this->assertSame(5, $this->harness(['func-num' => '5'])->funcNum());
+		$this->assertSame(9, $this->harness(['func-num' => '9', 'CKEditorFuncNum' => '3'])->funcNum());
+		$this->assertSame(0, $this->harness(['func-num' => 'x'])->funcNum());
+	}
+
 	public function testDeleteFileRequiresCsrfToken() {
 		$dir = CkFileHarness::resolveUploadDirectory('article', 'image', '1');
 		$this->assertNotNull($dir);
@@ -313,8 +323,20 @@ class CkFileTest extends TestCase {
 		$this->assertStringNotContainsString('{FILE_CLICK}', $template);
 		$this->assertStringNotContainsString('onclick=', $template);
 		$this->assertStringContainsString('data-file-url="{FILE_SRC}"', $template);
-		$this->assertStringContainsString('data-ckeditor-func-num="{CKEDITOR_FUNC_NUM}"', $template);
+		$this->assertStringContainsString('data-func-num="{CKEDITOR_FUNC_NUM}"', $template);
 		$this->assertStringContainsString('data-confirm=', $template);
+	}
+
+	/**
+	 * Lot 1.2: the popup must be able to answer a driver that is not
+	 * CKEditor 4, while keeping the CKEditor 4 callback path.
+	 */
+	public function testBrowseTemplatePostsSelectionMessage() {
+		$template = file_get_contents(__DIR__ . '/../../../src/Application/Editor/Browse.html');
+
+		$this->assertStringContainsString("type: 'sy-wysiwyg:file-selected'", $template);
+		$this->assertStringContainsString('window.location.origin', $template);
+		$this->assertStringContainsString('opener.CKEDITOR.tools.callFunction(funcNum, url)', $template);
 	}
 
 	public function testBrowseTemplateEscapesFileNames() {

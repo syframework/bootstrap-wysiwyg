@@ -31,6 +31,7 @@ export function installCkeditor() {
 	const calls = [];
 	const externalPlugins = [];
 	const instances = {};
+	const templates = [];
 
 	function createEditor(method, id, config) {
 		const element = document.getElementById(id);
@@ -44,6 +45,9 @@ export function installCkeditor() {
 			removeEmptyAtInit: clone(window.CKEDITOR.dtd.$removeEmpty),
 			element,
 			editor: null,
+			// `blocks-indent` and `image-class` land here.
+			writer: null,
+			htmlFilter: null,
 		};
 
 		const editor = {
@@ -53,6 +57,20 @@ export function installCkeditor() {
 			dirty: false,
 			destroyed: false,
 			config,
+			dataProcessor: {
+				writer: {
+					rules: {},
+					setRules(tag, rules) {
+						this.rules[tag] = rules;
+					},
+				},
+				htmlFilter: {
+					rules: [],
+					addRules(rule) {
+						this.rules.push(rule);
+					},
+				},
+			},
 
 			on(name, handler) {
 				(handlers[name] = handlers[name] || []).push(handler);
@@ -98,6 +116,8 @@ export function installCkeditor() {
 		};
 
 		record.editor = editor;
+		record.writer = editor.dataProcessor.writer;
+		record.htmlFilter = editor.dataProcessor.htmlFilter;
 		calls.push(record);
 		instances[id] = editor;
 
@@ -114,6 +134,9 @@ export function installCkeditor() {
 	window.CKEDITOR = {
 		dtd: clone(DTD),
 		instances,
+		addTemplates(name, definition) {
+			templates.push({name, definition});
+		},
 		plugins: {
 			addExternal(name, path) {
 				externalPlugins.push({name, path});
@@ -127,11 +150,13 @@ export function installCkeditor() {
 		},
 		__calls: calls,
 		__externalPlugins: externalPlugins,
+		__templates: templates,
 		// Restore the shared dtd between tests: `applyPreserveEmpty` mutates it.
 		__reset() {
 			this.dtd = clone(DTD);
 			calls.length = 0;
 			externalPlugins.length = 0;
+			templates.length = 0;
 			Object.keys(instances).forEach((key) => delete instances[key]);
 		},
 	};

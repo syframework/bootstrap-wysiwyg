@@ -4,7 +4,7 @@
 		<title>{"Files"}</title>
 		<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
 	</head>
-	<body data-ckeditor-func-num="{CKEDITOR_FUNC_NUM}">
+	<body data-func-num="{CKEDITOR_FUNC_NUM}">
 		<!-- BEGIN IMAGE_BLOCK -->
 		<div style="height: 100px; width: 100px; float: left; position: relative; margin: 5px;">
 			<div title="{FILE_NAME}" data-bs-title="{FILE_NAME}" data-file-url="{FILE_SRC}" style="cursor: pointer; width: 100%; height: 100%; background-image:url('{FILE_SRC}'); background-size: cover; background-position: center center;"></div>
@@ -29,14 +29,33 @@
 		(function () {
 			'use strict';
 
-			var funcNum = parseInt(document.body.getAttribute('data-ckeditor-func-num'), 10);
+			var funcNum = parseInt(document.body.getAttribute('data-func-num'), 10);
 			if (isNaN(funcNum)) funcNum = 0;
 
+			/**
+			 * Hand the selection back to the opener.
+			 *
+			 * CKEditor 4 first: its callback registry lives in the opener and
+			 * only `callFunction()` can resolve it. Any other driver listens
+			 * to the neutral `postMessage`, so the same popup serves both
+			 * engines during the transition (Lot 1.2).
+			 */
 			function selectFile(url) {
-				if (window.opener && window.opener.CKEDITOR && window.opener.CKEDITOR.tools) {
-					window.opener.CKEDITOR.tools.callFunction(funcNum, url);
+				var opener = window.opener;
+				if (!opener || opener.closed) return;
+
+				if (opener.CKEDITOR && opener.CKEDITOR.tools) {
+					opener.CKEDITOR.tools.callFunction(funcNum, url);
 					window.close();
+					return;
 				}
+
+				opener.postMessage({
+					type: 'sy-wysiwyg:file-selected',
+					url: url,
+					funcNum: funcNum
+				}, window.location.origin);
+				window.close();
 			}
 
 			document.addEventListener('click', function (event) {
