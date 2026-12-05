@@ -589,3 +589,38 @@ describe('component dialog', () => {
 		expect(editor.notifications[0].text).toBe('Aucun composant autorisé');
 	});
 });
+
+describe('creatediv', () => {
+	it('registers the creatediv toolbar button', async () => {
+		await boot({});
+
+		expect(editor.buttons.creatediv).toBeDefined();
+		expect(editor.buttons.creatediv.text).toBe('Div');
+	});
+
+	it('wraps the selection in a div with the requested classes', async () => {
+		await boot({}, '<p>texte</p>');
+
+		editor.selection.content = '<p>texte</p>';
+		editor.buttons.creatediv.onAction();
+		editor.dialogs[0].onSubmit({getData: () => ({classes: 'row  col-md-6'}), close: vi.fn()});
+
+		expect(editor.getBody().innerHTML).toContain('<div class="row  col-md-6"><p>texte</p></div>');
+	});
+
+	it('inserts an empty paragraph without classes and escapes the value', async () => {
+		await boot({}, '<p>texte</p>');
+
+		editor.selection.content = '';
+		editor.buttons.creatediv.onAction();
+		editor.dialogs[0].onSubmit({getData: () => ({classes: '  '}), close: vi.fn()});
+
+		expect(editor.getBody().innerHTML).toContain('<div><p><br></p></div>');
+
+		editor.buttons.creatediv.onAction();
+		editor.dialogs[1].onSubmit({getData: () => ({classes: 'a"b<c'}), close: vi.fn()});
+
+		// jsdom ré-sérialise `&lt;` en `<` : seul le guillemet reste échappé.
+		expect(editor.getBody().innerHTML).toContain('<div class="a&quot;b<c">');
+	});
+});

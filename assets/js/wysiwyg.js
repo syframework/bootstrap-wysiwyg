@@ -80,6 +80,7 @@
 		imageClass: '',
 		imageStripStyle: false,
 		blocksIndent: false,
+		alignClasses: [],
 		components: {
 			enabled: false,
 			allowlist: [],
@@ -304,6 +305,7 @@
 		options.extraPlugins = toList(options.extraPlugins);
 		options.removePlugins = toList(options.removePlugins);
 		options.preserveEmpty = toList(options.preserveEmpty);
+		options.alignClasses = toList(options.alignClasses);
 		options.components.allowlist = toList(options.components.allowlist);
 		return options;
 	}
@@ -956,7 +958,7 @@
 		if (Object.keys(context.componentSlots).length > 0) return true;
 		if (Object.keys(context.renderedComponents).length > 0) return true;
 		return options.extraPlugins.some(function (name) {
-			return name === 'sycomponent' || name === 'sytranslate' || name === 'sywidget';
+			return name === 'sycomponent' || name === 'sytranslate' || name === 'sywidget' || name === 'creatediv';
 		});
 	}
 
@@ -1050,17 +1052,40 @@
 				}
 			}
 
+			// Alignment writes a class, never `style`: `HtmlSanitizer` runs
+			// with `styles => false`, so an inline `text-align` would be lost
+			// on save.
+			if (config.formats === undefined && options.alignClasses.length > 0) {
+				var alignNames = ['alignleft', 'aligncenter', 'alignright', 'alignjustify'];
+				var selector = 'p,h1,h2,h3,h4,h5,h6,td,th,div,ul,ol,li';
+				var formats = {};
+				options.alignClasses.forEach(function (name, index) {
+					if (name && alignNames[index]) {
+						formats[alignNames[index]] = {selector: selector, classes: name};
+					}
+				});
+				if (Object.keys(formats).length > 0) config.formats = formats;
+			}
+
 			if (config.promotion === undefined) config.promotion = false;
 			if (config.branding === undefined) config.branding = false;
 
 			return config;
 		},
 
-		mount: function (element, id, options, config) {
+		mount: function (element, id, options, config, context) {
 			var lib = hugerte();
 			var init = clone(config);
 			init.target = element;
 			if (init.inline === undefined) init.inline = options.mode === 'inline';
+
+			// `clone()` drops functions: the `save` plugin's callback is
+			// attached here, not in `config()`.
+			if (options.saveUrl && context && typeof context.save === 'function') {
+				init.save_onsavecallback = function () {
+					context.save();
+				};
+			}
 
 			var adapter = hugerteAdapter(element, options, init);
 
@@ -1584,7 +1609,10 @@
 					var context = {
 						componentSlots: componentSlots,
 						renderedComponents: renderedComponents,
-						templates: templates
+						templates: templates,
+						// A driver maps its own "save" command (HugeRTE
+						// `save_onsavecallback`) onto the engine save.
+						save: function () { return save(); }
 					};
 					driver.prepare(opts, context);
 
@@ -1592,7 +1620,7 @@
 					editorConfig = config;
 
 					enableInlineEditing();
-					adapter = driver.mount(element, id, opts, config);
+					adapter = driver.mount(element, id, opts, config, context);
 
 					if (!adapter) {
 						restoreInlineEditing();

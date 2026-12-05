@@ -922,6 +922,77 @@
 	}
 
 	/* ---------------------------------------------------------------------
+	 * `<div>` wrapper (CKEditor's `CreateDiv`, absent from HugeRTE)
+	 *
+	 * Article and Place toolbars list `CreateDiv`; HugeRTE has no equivalent,
+	 * so the button wraps the selection in a `div` and offers a Bootstrap
+	 * class field. It is registered by this plugin, loaded as soon as a
+	 * consumer lists `creatediv` in `extra-plugins`.
+	 * ------------------------------------------------------------------ */
+
+	function escapeAttribute(value) {
+		return String(value).replace(/[&"<>]/g, function (character) {
+			return {'&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;'}[character];
+		});
+	}
+
+	function wrapInDiv(editor, classes) {
+		var inner = '';
+		if (editor.selection && typeof editor.selection.getContent === 'function') {
+			inner = editor.selection.getContent({format: 'html'}) || '';
+		}
+		if (inner === '') inner = '<p><br></p>';
+
+		var html = '<div' + (classes === '' ? '' : ' class="' + escapeAttribute(classes) + '"') + '>'
+			+ inner + '</div>';
+		var run = function () {
+			editor.insertContent(html);
+		};
+		if (editor.undoManager && typeof editor.undoManager.transact === 'function') editor.undoManager.transact(run);
+		else run();
+	}
+
+	function openDivDialog(editor) {
+		editor.windowManager.open({
+			title: 'Insérer un bloc div',
+			size: 'normal',
+			body: {
+				type: 'panel',
+				items: [
+					{type: 'input', name: 'classes', label: 'Classes CSS'},
+					{
+						type: 'htmlpanel',
+						html: '<p>Une classe par espace. Bootstrap : <code>row</code>, <code>col-md-6</code>, '
+							+ '<code>alert alert-info</code>, <code>card p-3</code>.</p>'
+					}
+				]
+			},
+			buttons: [
+				{type: 'cancel', name: 'cancel', text: 'Annuler'},
+				{type: 'submit', name: 'save', text: 'Insérer', primary: true}
+			],
+			initialData: {classes: ''},
+			onSubmit: function (api) {
+				wrapInDiv(editor, String(api.getData().classes || '').trim());
+				api.close();
+			}
+		});
+	}
+
+	function registerDiv(editor) {
+		var registry = editor.ui && editor.ui.registry;
+		if (!registry || typeof registry.addButton !== 'function') return;
+
+		registry.addButton('creatediv', {
+			text: 'Div',
+			tooltip: 'Envelopper la sélection dans un div',
+			onAction: function () {
+				openDivDialog(editor);
+			}
+		});
+	}
+
+	/* ---------------------------------------------------------------------
 	 * Plugin
 	 * ------------------------------------------------------------------ */
 
@@ -966,6 +1037,7 @@
 			event.content = root.innerHTML;
 		});
 
+		registerDiv(editor);
 		registerComponents(editor, sy);
 		registerTranslation(editor, sy);
 	}

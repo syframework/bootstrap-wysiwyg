@@ -131,6 +131,50 @@ describe('configuration', () => {
 		expect(init.plugins).toBe('code');
 	});
 
+	it('turns align-classes into HugeRTE formats, never inline styles', async () => {
+		const {instance} = start({
+			alignClasses: ['text-start', 'text-center', 'text-end', 'text-justify'],
+		});
+
+		await instance.start();
+		await flush();
+
+		const formats = hugerte.__calls[0].init.formats;
+		expect(formats.alignleft).toEqual({selector: 'p,h1,h2,h3,h4,h5,h6,td,th,div,ul,ol,li', classes: 'text-start'});
+		expect(formats.aligncenter.classes).toBe('text-center');
+		expect(formats.alignright.classes).toBe('text-end');
+		expect(formats.alignjustify.classes).toBe('text-justify');
+		expect(JSON.stringify(formats)).not.toContain('text-align');
+	});
+
+	it('keeps the consumer formats and skips the mapping', async () => {
+		const {instance} = start({
+			alignClasses: ['text-start'],
+			config: {formats: {alignleft: {selector: 'p', classes: 'ma-classe'}}},
+		});
+
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.formats).toEqual({alignleft: {selector: 'p', classes: 'ma-classe'}});
+	});
+
+	it('wires the save button onto the engine save', async () => {
+		const {instance, net} = start({saveUrl: '/editor/article/save'});
+
+		await instance.start();
+		await flush();
+
+		const callback = hugerte.__calls[0].init.save_onsavecallback;
+		expect(typeof callback).toBe('function');
+
+		callback();
+		await flush();
+
+		expect(net.calls.filter((call) => call.method === 'POST')).toHaveLength(1);
+		expect(net.calls.find((call) => call.method === 'POST').url).toBe('/editor/article/save');
+	});
+
 	it('flattens the neutral template lists, dropping the screenshot', async () => {
 		const list = {
 			name: 'bootstrap-article',

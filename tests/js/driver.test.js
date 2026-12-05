@@ -90,7 +90,9 @@ describe('mount', () => {
 		await flush();
 
 		const context = fake.calls.config[0].context;
-		expect(Object.keys(context)).toEqual(['componentSlots', 'renderedComponents', 'templates']);
+		expect(Object.keys(context)).toEqual(['componentSlots', 'renderedComponents', 'templates', 'save']);
+	// A driver maps its own save command onto this hook.
+	expect(typeof context.save).toBe('function');
 		expect(context.componentSlots).toHaveProperty(['Map\na=1']);
 		expect(context.templates).toEqual([]);
 	});

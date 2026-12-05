@@ -38,8 +38,12 @@ export function installHugerte() {
 			contextMenus: {},
 			selection: {
 				node: element,
+				content: '',
 				getNode() {
 					return editor.selection.node;
+				},
+				getContent() {
+					return editor.selection.content;
 				},
 			},
 
