@@ -14,10 +14,10 @@
  * The configuration travels in one `sy` init option (see the driver), so the
  * plugin never reads a neutral option name itself.
  *
- * What is not ported yet: the component insertion/edition dialog (it needs the
- * server `metadata-url` form, like `sycomponent.js`). A double click on a
- * component dispatches `sycomponentedit` on the editor, and the consumer opens
- * its own editor until that lands.
+ * The component dialog (insertion and edition) is metadata driven, like
+ * `sycomponent.js`: the toolbar button `sycomponent` inserts, the context menu
+ * and a double click edit. A consumer that listens to `sycomponentedit` keeps
+ * its own dialog instead.
  */
 (function () {
 	'use strict';
@@ -300,6 +300,206 @@
 		});
 	}
 
+	/* ---------------------------------------------------------------------
+	 * Context menu
+	 *
+	 * `editor.ui.registry.addContextMenu()` never opens on a
+	 * `contenteditable="false"` block (checked in HugeRTE 1.0.15: nothing
+	 * happens on right click over a component or a translation span), and
+	 * those are exactly the two targets we need. The menu is therefore a
+	 * plain element in the editor document, with inline styles so it needs
+	 * no stylesheet of its own, and `data-mce-bogus` so it never reaches
+	 * `getContent()`.
+	 * ------------------------------------------------------------------ */
+
+	var MENU_CLASS = 'sy-wysiwyg-menu';
+
+	function removeNode(editor, node) {
+		var run = function () {
+			if (node.parentNode) node.parentNode.removeChild(node);
+		};
+		if (editor.undoManager && typeof editor.undoManager.transact === 'function') editor.undoManager.transact(run);
+		else run();
+	}
+
+	function styleMenu(menu, items) {
+		menu.style.cssText = 'position:fixed;z-index:2147483000;min-width:190px;padding:4px;margin:0;'
+			+ 'background:#fff;border:1px solid rgba(0,0,0,.15);border-radius:6px;'
+			+ 'box-shadow:0 4px 14px rgba(0,0,0,.18);font:13px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;'
+			+ 'display:block;list-style:none;color:#222';
+		items.forEach(function (button) {
+			button.style.cssText = 'display:block;width:100%;padding:6px 10px;border:0;border-radius:4px;'
+				+ 'background:transparent;text-align:left;cursor:pointer;font:inherit;color:inherit';
+			button.addEventListener('mouseenter', function () {
+				button.style.background = button.dataset.danger === '1' ? '#f8d7da' : '#e9ecef';
+			});
+			button.addEventListener('mouseleave', function () {
+				button.style.background = 'transparent';
+			});
+		});
+	}
+
+	/**
+	 * Entries for the node under the pointer, `null` when the node has none.
+	 *
+	 * @returns {Array<{label: string, danger: boolean, run: Function}>|null}
+	 */
+	function menuEntries(editor, node) {
+		var component = componentAt(editor, node);
+		if (component) {
+			return [
+				{label: 'Modifier le composant', run: function () {
+					editComponent(editor, component);
+				}},
+				{label: 'Supprimer le composant', danger: true, run: function () {
+					removeNode(editor, component);
+				}}
+			];
+		}
+
+		var span = editor.dom.getParent(node, 'span.sytranslate[data-key]', editor.getBody());
+		if (span) {
+			return [
+				{label: 'Modifier la traduction', run: function () {
+					openDialog(editor, span);
+				}},
+				{label: 'Supprimer la traduction', danger: true, run: function () {
+					removeNode(editor, span);
+				}}
+			];
+		}
+		return null;
+	}
+
+	function installContextMenu(editor) {
+		var doc = editor.getDoc();
+		var root = editor.getBody();
+		if (!doc || !root) return;
+
+		// The menu only exists while it is shown: HugeRTE cleans the editor
+		// document on `init` / `SetContent`, so a permanent node would vanish
+		// (and `data-mce-bogus` marks it out of the saved content meanwhile).
+		var menu = null;
+
+		function close() {
+			if (!menu) return;
+			if (menu.parentNode) menu.parentNode.removeChild(menu);
+			menu = null;
+		}
+
+		function open(x, y, entries) {
+			close();
+			menu = doc.createElement('div');
+			menu.className = MENU_CLASS;
+			menu.setAttribute('contenteditable', 'false');
+			menu.setAttribute('data-mce-bogus', 'all');
+			doc.body.appendChild(menu);
+			var buttons = entries.map(function (entry) {
+				var button = doc.createElement('button');
+				button.type = 'button';
+				button.textContent = entry.label;
+				button.dataset.danger = entry.danger ? '1' : '0';
+				// Keep the caret and the selection: a `mousedown` inside the menu
+				// must not blur the editable area before the click lands.
+				button.addEventListener('mousedown', function (event) {
+					event.preventDefault();
+					event.stopPropagation();
+				});
+				button.addEventListener('click', function (event) {
+					event.preventDefault();
+					event.stopPropagation();
+					close();
+					entry.run();
+				});
+				menu.appendChild(button);
+				return button;
+			});
+			styleMenu(menu, buttons);
+			menu.style.display = 'block';
+
+			var box = menu.getBoundingClientRect();
+			menu.style.left = Math.max(4, Math.min(x, (doc.defaultView || window).innerWidth - box.width - 4)) + 'px';
+			menu.style.top = Math.max(4, Math.min(y, (doc.defaultView || window).innerHeight - box.height - 4)) + 'px';
+		}
+
+		root.addEventListener('contextmenu', function (event) {
+			var entries = menuEntries(editor, event.target);
+			if (!entries) {
+				close();
+				return;
+			}
+			event.preventDefault();
+			event.stopPropagation();
+			var rect = event.target && event.target.getBoundingClientRect ? event.target.getBoundingClientRect() : {left: 0, top: 0};
+			var x = event.clientX || rect.left + 8;
+			var y = event.clientY || rect.top + 8;
+			open(x, y, entries);
+		}, true);
+
+		doc.addEventListener('mousedown', function (event) {
+			if (!menu || !menu.contains(event.target)) close();
+		}, true);
+		doc.addEventListener('scroll', close, true);
+		if (doc.defaultView) doc.defaultView.addEventListener('blur', close);
+		editor.on('remove', close);
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Component button, context menu and double click
+	 * ------------------------------------------------------------------ */
+
+	/** The component that wraps `node`, if any. */
+	function componentAt(editor, node) {
+		if (!node) return null;
+		// A click lands on a text node or on a box of the rendered fragment.
+		if (node.nodeType !== 1) node = node.parentNode;
+		if (!node || node.nodeType !== 1) return null;
+		if (node.matches && node.matches('[data-sycomponent]')) return node;
+		return editor.dom.getParent(node, '[data-sycomponent]', editor.getBody());
+	}
+
+	function emit(editor, name, payload) {
+		if (typeof editor.fire === 'function') editor.fire(name, payload);
+		else if (typeof editor.dispatch === 'function') editor.dispatch(name, payload);
+	}
+
+	/** Edit a component: the consumer's dialog when it listens, ours otherwise. */
+	function editComponent(editor, element) {
+		if (!element) return;
+		if (typeof editor.hasEventListeners === 'function' && editor.hasEventListeners('sycomponentedit')) {
+			emit(editor, 'sycomponentedit', {target: element});
+			return;
+		}
+		openComponentDialog(editor, element);
+	}
+
+	function insertComponentDialog(editor) {
+		openComponentDialog(editor, null);
+	}
+
+	function registerComponents(editor, sy) {
+		if (!sy.components || typeof sy.components !== 'object' || sy.components.enabled === false) return;
+		var registry = editor.ui && editor.ui.registry;
+		if (!registry) return;
+
+		if (typeof registry.addButton === 'function') {
+			registry.addButton('sycomponent', {
+				text: 'Composant',
+				tooltip: 'Insérer un composant',
+				onAction: function () {
+					insertComponentDialog(editor);
+				}
+			});
+		}
+
+		editor.on('dblclick', function (event) {
+			var element = componentAt(editor, event.target);
+			if (!element) return;
+			event.preventDefault();
+			editComponent(editor, element);
+		});
+	}
+
 	function registerTranslation(editor, sy) {
 		if (!sy.translations || typeof sy.translations !== 'object') return;
 		var text = labels(editor);
@@ -322,6 +522,406 @@
 	}
 
 	/* ---------------------------------------------------------------------
+	 * Component dialog (source: sycomponent.js, the CKEditor widget)
+	 *
+	 * The dialog is metadata driven: `components.metadata` (embedded by
+	 * Config when there is no endpoint) or `components.metadata-url` gives a
+	 * `class => {label, slot, parameters}` map, and every constructor
+	 * parameter becomes one field. Arguments are stored as JSON in
+	 * `data-sycomponent-args`, exactly like the CKEditor plugin, so a page
+	 * edited by either engine saves the same source.
+	 * ------------------------------------------------------------------ */
+
+	function humanize(value) {
+		var label = String(value)
+			.replace(/[_-]+/g, ' ')
+			.replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+			.replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
+			.replace(/\s+/g, ' ')
+			.trim();
+		return label.charAt(0).toUpperCase() + label.slice(1);
+	}
+
+	function components(editor) {
+		var configured = settings(editor).components;
+		return configured && typeof configured === 'object' ? configured : {};
+	}
+
+	function catalogue(editor) {
+		var configured = components(editor);
+		var embedded = configured.metadata;
+		if (embedded && typeof embedded === 'object' && !Array.isArray(embedded) && Object.keys(embedded).length > 0) {
+			return Promise.resolve(embedded);
+		}
+		var url = configured.metadataUrl;
+		if (typeof url !== 'string' || url === '') return Promise.resolve({});
+
+		return fetch(url, {
+			method: 'GET',
+			credentials: 'same-origin',
+			headers: {Accept: 'application/json'}
+		}).then(function (response) {
+			if (!response.ok) throw new Error('HTTP ' + response.status);
+			return response.json();
+		}).then(function (data) {
+			return data && data.components && typeof data.components === 'object' && !Array.isArray(data.components)
+				? data.components
+				: {};
+		}).catch(function () {
+			// A missing catalogue never blocks the editor: labels fall back to
+			// the class name and the dialog to a JSON textarea.
+			return {};
+		});
+	}
+
+	function allowlist(editor) {
+		var list = components(editor).allowlist;
+		if (!Array.isArray(list)) return [];
+		return list.map(function (name) {
+			return String(name).replace(/^\\+/, '');
+		});
+	}
+
+	function metaFor(editor, component, map) {
+		var normalized = String(component || '').replace(/^\\+/, '');
+		var catalogue_ = map || components(editor).metadata || {};
+		return catalogue_[normalized] || catalogue_[component] || null;
+	}
+
+	function labelFor(editor, component, map) {
+		var meta = metaFor(editor, component, map);
+		return meta && meta.label ? meta.label : humanize(String(component || '').split('\\').pop());
+	}
+
+	function slotFor(editor, component, map) {
+		var meta = metaFor(editor, component, map);
+		if (meta && meta.slot) return meta.slot;
+		var short = String(component || '').split('\\').pop();
+		var snake = humanize(short).replace(/\s+/g, '_').toUpperCase();
+		return '{' + (snake || 'SLOT') + '}';
+	}
+
+	function parametersFor(editor, component, map) {
+		var meta = metaFor(editor, component, map);
+		return meta && Array.isArray(meta.parameters) ? meta.parameters : null;
+	}
+
+	function parseArgs(raw) {
+		if (!raw) return null;
+		try {
+			var value = JSON.parse(raw);
+			return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+		} catch (error) {
+			return null;
+		}
+	}
+
+	/** Dialog field suffix: `p:` keeps our names apart from `component`. */
+	var FIELD = 'p:';
+
+	function fieldItem(parameter) {
+		var label = humanize(parameter.name) + (parameter.required ? ' *' : '');
+		if (parameter.type === 'bool') {
+			return {
+				type: 'selectbox',
+				name: FIELD + parameter.name,
+				label: label,
+				items: [
+					{text: 'Défaut', value: ''},
+					{text: 'Oui', value: '1'},
+					{text: 'Non', value: '0'}
+				]
+			};
+		}
+		if (parameter.type === 'array' || parameter.type === 'json') {
+			return {type: 'textarea', name: FIELD + parameter.name, label: label};
+		}
+		return {type: 'input', name: FIELD + parameter.name, label: label};
+	}
+
+	function initialFieldValue(parameter, values) {
+		var has = values && Object.prototype.hasOwnProperty.call(values, parameter.name);
+		var value = has ? values[parameter.name] : (parameter.hasDefault ? parameter.default : undefined);
+
+		if (parameter.type === 'bool') {
+			if (value === true) return '1';
+			if (value === false) return '0';
+			return '';
+		}
+		if (parameter.type === 'array' || parameter.type === 'json') {
+			if (value === undefined || value === null) return parameter.type === 'array' ? '[]' : '{}';
+			try {
+				return JSON.stringify(value);
+			} catch (error) {
+				return parameter.type === 'array' ? '[]' : '{}';
+			}
+		}
+		return value === undefined || value === null ? '' : String(value);
+	}
+
+	/**
+	 * Read the dialog values back into an arguments JSON string.
+	 *
+	 * An empty field is omitted unless the parameter is required: omitting it
+	 * is what lets the component constructor apply its own default.
+	 */
+	function readArguments(editor, parameters, data) {
+		var values = {};
+		for (var i = 0; i < parameters.length; i++) {
+			var parameter = parameters[i];
+			var raw = data[FIELD + parameter.name];
+			var value = raw === undefined || raw === null ? '' : String(raw);
+
+			if (parameter.type === 'bool') {
+				if (value === '') {
+					if (parameter.required) {
+						report(editor, humanize(parameter.name) + ' est obligatoire');
+						return null;
+					}
+					continue;
+				}
+				values[parameter.name] = value === '1';
+				continue;
+			}
+
+			if (value.trim() === '') {
+				if (parameter.required) {
+					report(editor, humanize(parameter.name) + ' est obligatoire');
+					return null;
+				}
+				continue;
+			}
+
+			if (parameter.type === 'int') {
+				if (!/^-?\d+$/.test(value.trim())) {
+					report(editor, humanize(parameter.name) + ' doit être un entier');
+					return null;
+				}
+				values[parameter.name] = parseInt(value, 10);
+			} else if (parameter.type === 'float') {
+				if (isNaN(Number(value))) {
+					report(editor, humanize(parameter.name) + ' doit être un nombre');
+					return null;
+				}
+				values[parameter.name] = parseFloat(value);
+			} else if (parameter.type === 'array' || parameter.type === 'json') {
+				var parsed = null;
+				try {
+					parsed = JSON.parse(value);
+				} catch (error) {
+					report(editor, humanize(parameter.name) + ' n’est pas un JSON valide');
+					return null;
+				}
+				if (parameter.type === 'array' && !Array.isArray(parsed)) {
+					report(editor, humanize(parameter.name) + ' doit être un tableau JSON');
+					return null;
+				}
+				values[parameter.name] = parsed;
+			} else {
+				values[parameter.name] = value;
+			}
+		}
+		return JSON.stringify(values);
+	}
+
+	/** POST the component to `render-url` and show what the server returns. */
+	function refreshComponent(editor, element) {
+		var configured = components(editor);
+		var url = configured.renderUrl;
+		if (typeof url !== 'string' || url === '') {
+			maskOneComponent(editor, element);
+			return Promise.resolve(null);
+		}
+
+		var body = new URLSearchParams();
+		body.append('component', element.getAttribute('data-sycomponent') || '');
+		body.append('args', element.getAttribute('data-sycomponent-args') || '{}');
+
+		return fetch(url, {
+			method: 'POST',
+			credentials: 'same-origin',
+			headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
+			body: body.toString()
+		}).then(function (response) {
+			if (!response.ok) throw new Error('HTTP ' + response.status);
+			return response.json();
+		}).then(function (data) {
+			if (!data || data.status !== 'ok' || typeof data.html !== 'string') {
+				maskOneComponent(editor, element);
+				return null;
+			}
+			var rendered = settings(editor).rendered || (settings(editor).rendered = {});
+			rendered[componentKey(element)] = data.html;
+			// Without its slot the component would save its rendered HTML: keep
+			// the source placeholder on the element until `GetContent`.
+			if (element.getAttribute('data-sycomponent-slot') === null) {
+				element.setAttribute('data-sycomponent-slot', slotFor(editor, element.getAttribute('data-sycomponent')));
+			}
+			element.innerHTML = data.html;
+			element.setAttribute('contenteditable', 'false');
+			element.classList.add('mceNonEditable');
+			return data.html;
+		}).catch(function () {
+			maskOneComponent(editor, element);
+			return null;
+		});
+	}
+
+	/** Show the source slot of one component while its render is missing. */
+	function maskOneComponent(editor, element) {
+		var slot = element.getAttribute('data-sycomponent-slot');
+		if (slot === null) {
+			slot = slotFor(editor, element.getAttribute('data-sycomponent'));
+			element.setAttribute('data-sycomponent-slot', slot);
+		}
+		element.textContent = slot;
+		element.setAttribute('contenteditable', 'false');
+		element.classList.add('mceNonEditable');
+	}
+
+	function insertComponent(editor, component, args) {
+		var doc = editor.getDoc();
+		var element = doc.createElement('div');
+		element.setAttribute('data-sycomponent', component);
+		if (args && args !== '{}') element.setAttribute('data-sycomponent-args', args);
+
+		var slots = settings(editor).slots || (settings(editor).slots = {});
+		var slot = slotFor(editor, component);
+		slots[componentKey(element)] = slot;
+		element.textContent = slot;
+
+		editor.insertContent(element.outerHTML);
+
+		// The component name contains backslashes, so it cannot go into a CSS
+		// selector: compare attribute values instead.
+		var nodes = editor.getBody().querySelectorAll('[data-sycomponent]');
+		for (var i = nodes.length - 1; i >= 0; i--) {
+			if (nodes[i].getAttribute('data-sycomponent') !== component) continue;
+			refreshComponent(editor, nodes[i]);
+			break;
+		}
+	}
+
+	/**
+	 * Open the dialog.
+	 *
+	 * @param {Object}      editor   HugeRTE editor.
+	 * @param {Element}     [editing] Component to edit, `null` to insert one.
+	 * @param {string}      [wanted]  Component preselected when inserting.
+	 */
+	function openComponentDialog(editor, editing, wanted) {
+		catalogue(editor).then(function (map) {
+			var list = allowlist(editor);
+			var current = editing
+				? editing.getAttribute('data-sycomponent')
+				: (wanted && list.indexOf(String(wanted)) !== -1 ? wanted : list[0]);
+			if (!editing && list.indexOf(String(current)) === -1) {
+				report(editor, list.length === 0 ? 'Aucun composant autorisé' : 'Composant non autorisé : ' + current);
+				return;
+			}
+			// Editing never hides an existing component, even when the allowlist
+			// has moved on since it was inserted.
+			if (editing && list.indexOf(String(current)) === -1) list = [current].concat(list);
+
+			var parameters = parametersFor(editor, current, map);
+			var values = editing ? parseArgs(editing.getAttribute('data-sycomponent-args')) : null;
+
+			var items = [{
+				type: 'selectbox',
+				name: 'component',
+				label: 'Composant',
+				items: list.map(function (name) {
+					return {text: labelFor(editor, name, map), value: name};
+				})
+			}];
+			if (parameters === null) {
+				items.push({type: 'textarea', name: FIELD + 'json', label: 'Arguments (JSON)'});
+			} else {
+				parameters.forEach(function (parameter) {
+					items.push(fieldItem(parameter));
+				});
+			}
+
+			var initialData = {component: current};
+			if (parameters === null) {
+				var raw = editing ? editing.getAttribute('data-sycomponent-args') : '';
+				initialData[FIELD + 'json'] = raw || '{}';
+			} else {
+				parameters.forEach(function (parameter) {
+					initialData[FIELD + parameter.name] = initialFieldValue(parameter, values);
+				});
+			}
+
+			editor.windowManager.open({
+				title: editing ? 'Modifier le composant' : 'Insérer un composant',
+				size: 'normal',
+				body: {type: 'panel', items: items},
+				buttons: [
+					{type: 'cancel', name: 'cancel', text: 'Annuler'},
+					{type: 'submit', name: 'save', text: 'OK', primary: true}
+				],
+				initialData: initialData,
+				onSubmit: function (api) {
+					var data = api.getData();
+					var component = String(data.component || '');
+					if (component === '') return;
+
+					// The fields belong to one component: switching reopens the
+					// dialog instead of applying another component's values.
+					if (component !== current) {
+						api.close();
+						openComponentDialog(editor, editing && editing.getAttribute('data-sycomponent') === component ? editing : null, component);
+						return;
+					}
+
+					var args;
+					if (parameters === null) {
+						var json = String(data[FIELD + 'json'] || '{}').trim() || '{}';
+						try {
+							var parsed = JSON.parse(json);
+							if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+								report(editor, 'Les arguments doivent être un objet JSON');
+								return;
+							}
+						} catch (error) {
+							report(editor, 'Arguments JSON invalides');
+							return;
+						}
+						args = json;
+					} else {
+						args = readArguments(editor, parameters, data);
+						if (args === null) return;
+					}
+
+					if (editing) {
+						var oldKey = componentKey(editing);
+						var oldComponent = editing.getAttribute('data-sycomponent');
+						editing.setAttribute('data-sycomponent', component);
+						if (args === '{}') editing.removeAttribute('data-sycomponent-args');
+						else editing.setAttribute('data-sycomponent-args', args);
+
+						var slots = settings(editor).slots || (settings(editor).slots = {});
+						var newKey = componentKey(editing);
+						var rendered = settings(editor).rendered || (settings(editor).rendered = {});
+						if (typeof slots[newKey] === 'undefined') {
+							slots[newKey] = oldComponent === component && typeof slots[oldKey] === 'string'
+								? slots[oldKey]
+								: slotFor(editor, component);
+						}
+						// The arguments are the identity of the render: drop the
+						// stale one instead of keeping a copy per argument set.
+						if (oldKey !== newKey) delete rendered[oldKey];
+						refreshComponent(editor, editing);
+					} else {
+						insertComponent(editor, component, args);
+					}
+					api.close();
+				}
+			});
+		});
+	}
+
+	/* ---------------------------------------------------------------------
 	 * Plugin
 	 * ------------------------------------------------------------------ */
 
@@ -338,7 +938,16 @@
 		}
 
 		editor.on('SetContent', mask);
-		editor.on('init', mask);
+		// The body and the document only exist once the editor is initialized:
+		// the context menu cannot be installed from the plugin initializer.
+		var menuInstalled = false;
+		editor.on('init', function () {
+			if (!menuInstalled) {
+				menuInstalled = true;
+				installContextMenu(editor);
+			}
+			mask();
+		});
 
 		editor.on('GetContent', function (event) {
 			if (!event || typeof event.content !== 'string') return;
@@ -357,16 +966,7 @@
 			event.content = root.innerHTML;
 		});
 
-		// Components cannot be edited in place yet: the consumer opens its own
-		// dialog from this hook (Lot 3 follow-up).
-		editor.on('dblclick', function (event) {
-			if (!sy.components || sy.components.enabled === false) return;
-			var component = editor.dom.getParent(event.target, '[data-sycomponent]', editor.getBody());
-			if (!component) return;
-			event.preventDefault();
-			editor.dispatch('sycomponentedit', {target: component});
-		});
-
+		registerComponents(editor, sy);
 		registerTranslation(editor, sy);
 	}
 

@@ -34,6 +34,8 @@ export function installHugerte() {
 			dialogs: [],
 			notifications: [],
 			buttons: {},
+			menuItems: {},
+			contextMenus: {},
 			selection: {
 				node: element,
 				getNode() {
@@ -70,6 +72,12 @@ export function installHugerte() {
 					addButton(name, spec) {
 						editor.buttons[name] = spec;
 					},
+					addMenuItem(name, spec) {
+						editor.menuItems[name] = spec;
+					},
+					addContextMenu(name, spec) {
+						editor.contextMenus[name] = spec;
+					},
 				},
 			},
 
@@ -89,6 +97,10 @@ export function installHugerte() {
 			on(name, handler) {
 				(handlers[name] = handlers[name] || []).push(handler);
 				return this;
+			},
+
+			hasEventListeners(name) {
+				return !!handlers[name] && handlers[name].length > 0;
 			},
 
 			fire(name, event) {

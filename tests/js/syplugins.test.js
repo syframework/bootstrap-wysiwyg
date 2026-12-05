@@ -317,3 +317,275 @@ describe('translations', () => {
 		expect(editor.dialogs[0].initialData).toEqual({key: 'greeting', value: 'Bonjour'});
 	});
 });
+
+describe('component dialog', () => {
+	const metadata = {
+		Contact: {
+			label: 'Formulaire de contact',
+			slot: '{CONTACT_FORM}',
+			parameters: [
+				{name: 'email', type: 'string', required: true},
+				{name: 'subject', type: 'string', required: false, hasDefault: true, default: 'Bonjour'},
+				{name: 'compact', type: 'bool', required: false},
+			],
+		},
+		Map: {
+			label: 'Carte',
+			slot: '{MAP}',
+			parameters: [{name: 'zoom', type: 'int', required: true}],
+		},
+	};
+
+	const sy = {
+		components: {enabled: true, allowlist: ['Contact', 'Map'], metadata, metadataUrl: null, renderUrl: '/editor/render'},
+	};
+
+	/** `fetch` that serves the render endpoint, and records every POST body. */
+	function stubFetch(html = '<form class="contact">rendu</form>') {
+		const posts = [];
+		const mock = vi.fn(async (url, init) => {
+			if (init && init.method === 'POST') {
+				posts.push({url, body: new URLSearchParams(init.body)});
+				return {ok: true, status: 200, json: async () => ({status: 'ok', html})};
+			}
+			return {ok: true, status: 200, json: async () => ({components: metadata})};
+		});
+		vi.stubGlobal('fetch', mock);
+		return {posts, mock};
+	}
+
+	it('registers the sycomponent toolbar button', async () => {
+		await boot(sy);
+
+		expect(editor.buttons.sycomponent).toBeDefined();
+		expect(editor.buttons.sycomponent.text).toBe('Composant');
+	});
+
+	it('uses the metadata to build one field per constructor parameter', async () => {
+		stubFetch();
+		await boot(sy);
+
+		editor.buttons.sycomponent.onAction();
+		await flush();
+
+		const dialog = editor.dialogs[0];
+		expect(dialog.title).toBe('Insérer un composant');
+		const items = dialog.body.items;
+		expect(items[0]).toMatchObject({type: 'selectbox', name: 'component'});
+		expect(items[0].items.map((item) => item.value)).toEqual(['Contact', 'Map']);
+		expect(items[0].items[0].text).toBe('Formulaire de contact');
+		expect(items.slice(1).map((item) => item.name)).toEqual(['p:email', 'p:subject', 'p:compact']);
+		// A default is prefilled; a required field is flagged in its label.
+		expect(dialog.initialData['p:subject']).toBe('Bonjour');
+		expect(items[1].label).toBe('Email *');
+		expect(items[3].type).toBe('selectbox');
+	});
+
+	it('inserts a component, renders it and saves the slot', async () => {
+		const {posts} = stubFetch();
+		await boot(sy);
+
+		editor.buttons.sycomponent.onAction();
+		await flush();
+		editor.dialogs[0].onSubmit({
+			getData: () => ({component: 'Contact', 'p:email': 'a@b.c', 'p:subject': '', 'p:compact': '1'}),
+			close: vi.fn(),
+		});
+		await flush();
+
+		const component = editor.getBody().querySelector('[data-sycomponent]');
+		expect(component.getAttribute('data-sycomponent')).toBe('Contact');
+		expect(JSON.parse(component.getAttribute('data-sycomponent-args'))).toEqual({email: 'a@b.c', compact: true});
+		expect(component.innerHTML).toBe('<form class="contact">rendu</form>');
+		expect(component.getAttribute('contenteditable')).toBe('false');
+
+		expect(posts).toHaveLength(1);
+		expect(posts[0].body.get('component')).toBe('Contact');
+		expect(JSON.parse(posts[0].body.get('args'))).toEqual({email: 'a@b.c', compact: true});
+
+		const html = serialize();
+		expect(html).toContain('data-sycomponent="Contact"');
+		expect(html).not.toContain('<form');
+		expect(html).toContain('{CONTACT_FORM}');
+	});
+
+	it('refuses an insertion with a missing required field', async () => {
+		const {posts} = stubFetch();
+		await boot(sy);
+
+		editor.buttons.sycomponent.onAction();
+		await flush();
+		editor.dialogs[0].onSubmit({
+			getData: () => ({component: 'Contact', 'p:email': '', 'p:subject': 'x', 'p:compact': ''}),
+			close: vi.fn(),
+		});
+		await flush();
+
+		expect(editor.notifications[0].text).toContain('Email');
+		expect(posts).toHaveLength(0);
+		expect(editor.getBody().querySelector('[data-sycomponent]')).toBeNull();
+	});
+
+	it('validates a typed parameter', async () => {
+		const {posts} = stubFetch();
+		await boot({components: {...sy.components, allowlist: ['Map']}});
+
+		editor.buttons.sycomponent.onAction();
+		await flush();
+		editor.dialogs[0].onSubmit({
+			getData: () => ({component: 'Map', 'p:zoom': 'douze'}),
+			close: vi.fn(),
+		});
+		await flush();
+
+		expect(editor.notifications[0].text).toContain('entier');
+		expect(posts).toHaveLength(0);
+	});
+
+	it('reopens the dialog when another component is selected', async () => {
+		stubFetch();
+		await boot(sy);
+
+		editor.buttons.sycomponent.onAction();
+		await flush();
+		const close = vi.fn();
+		editor.dialogs[0].onSubmit({
+			getData: () => ({component: 'Map', 'p:email': 'a@b.c', 'p:subject': '', 'p:compact': ''}),
+			close,
+		});
+		await flush();
+
+		expect(close).toHaveBeenCalled();
+		expect(editor.dialogs).toHaveLength(2);
+		expect(editor.dialogs[1].initialData).toMatchObject({component: 'Map', 'p:zoom': ''});
+		expect(editor.getBody().querySelector('[data-sycomponent]')).toBeNull();
+	});
+
+	it('edits a component, keeps its slot and refreshes the render', async () => {
+		const {posts} = stubFetch('<form class="contact">nouveau</form>');
+		await boot({
+			...sy,
+			slots: {Contact: '{CONTACT_FORM}'},
+			rendered: {Contact: '<form class="contact">ancien</form>'},
+		}, '<div data-sycomponent="Contact" data-sycomponent-args="{&quot;email&quot;:&quot;a@b.c&quot;}">{CONTACT_FORM}</div>');
+
+		const component = editor.getBody().querySelector('[data-sycomponent]');
+		component.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
+		editor.fire('dblclick', {target: component.querySelector('form') || component, preventDefault() {}});
+		await flush();
+
+		const dialog = editor.dialogs[0];
+		expect(dialog.title).toBe('Modifier le composant');
+		expect(dialog.initialData['p:email']).toBe('a@b.c');
+
+		dialog.onSubmit({
+			getData: () => ({component: 'Contact', 'p:email': 'c@d.e', 'p:subject': '', 'p:compact': ''}),
+			close: vi.fn(),
+		});
+		await flush();
+
+		expect(component.getAttribute('data-sycomponent-args')).toBe('{"email":"c@d.e"}');
+		expect(component.innerHTML).toBe('<form class="contact">nouveau</form>');
+		expect(posts.map((post) => JSON.parse(post.body.get('args')))).toEqual([{email: 'c@d.e'}]);
+		expect(serialize()).toContain('{CONTACT_FORM}');
+	});
+
+	it('opens its own context menu on a component, never in the saved content', async () => {
+		stubFetch();
+		await boot(sy, '<p>page</p><div data-sycomponent="Contact" data-sycomponent-args="">{CONTACT_FORM}</div>');
+
+		const component = editor.getBody().querySelector('[data-sycomponent]');
+		const event = new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 40, clientY: 60});
+		component.dispatchEvent(event);
+
+		expect(event.defaultPrevented).toBe(true);
+		const menu = document.querySelector('.sy-wysiwyg-menu');
+		expect(menu).not.toBeNull();
+		expect(Array.from(menu.querySelectorAll('button')).map((button) => button.textContent))
+			.toEqual(['Modifier le composant', 'Supprimer le composant']);
+
+		menu.querySelector('button').click();
+		await flush();
+
+		expect(editor.dialogs[0].title).toBe('Modifier le composant');
+		// Le menu n'existe que le temps de son affichage.
+		expect(document.querySelector('.sy-wysiwyg-menu')).toBeNull();
+		expect(serialize()).not.toContain('sy-wysiwyg-menu');
+	});
+
+	it('keeps the native menu on editable text', async () => {
+		stubFetch();
+		await boot(sy, '<p>page</p>');
+
+		const event = new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 10, clientY: 10});
+		editor.getBody().querySelector('p').dispatchEvent(event);
+
+		expect(event.defaultPrevented).toBe(false);
+		expect(document.querySelector('.sy-wysiwyg-menu')).toBeNull();
+	});
+
+	it('offers the translation entries on a slot', async () => {
+		stubFetch();
+		await boot({...sy, translations: {greeting: 'Bonjour'}}, '<p>Dit {"greeting"}</p>');
+
+		const span = editor.getBody().querySelector('span.sytranslate');
+		span.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 20, clientY: 30}));
+
+		const menu = document.querySelector('.sy-wysiwyg-menu');
+		expect(Array.from(menu.querySelectorAll('button')).map((button) => button.textContent))
+			.toEqual(['Modifier la traduction', 'Supprimer la traduction']);
+
+		menu.querySelectorAll('button')[1].click();
+		await flush();
+
+		expect(editor.getBody().querySelector('span.sytranslate')).toBeNull();
+		expect(serialize()).toBe('<p>Dit </p>');
+	});
+
+	it('opens its own dialog on a double click when no consumer listens', async () => {
+		stubFetch();
+		await boot(sy, '<div data-sycomponent="Contact" data-sycomponent-args="">{CONTACT_FORM}</div>');
+
+		editor.fire('dblclick', {
+			target: editor.getBody().querySelector('[data-sycomponent]'),
+			preventDefault() {},
+		});
+		await flush();
+
+		expect(editor.dialogs[0].initialData).toMatchObject({component: 'Contact'});
+	});
+
+	it('fetches the catalogue from metadata-url when nothing is embedded', async () => {
+		stubFetch();
+		await boot({components: {enabled: true, allowlist: ['Contact'], metadataUrl: '/editor/components', renderUrl: null}});
+
+		editor.buttons.sycomponent.onAction();
+		await flush();
+
+		expect(window.fetch).toHaveBeenCalledWith('/editor/components', expect.objectContaining({method: 'GET'}));
+		expect(editor.dialogs[0].body.items[0].items[0].text).toBe('Formulaire de contact');
+	});
+
+	it('falls back to a JSON textarea without any metadata', async () => {
+		stubFetch();
+		await boot({components: {enabled: true, allowlist: ['Legacy']}});
+
+		editor.buttons.sycomponent.onAction();
+		await flush();
+
+		const items = editor.dialogs[0].body.items;
+		expect(items).toHaveLength(2);
+		expect(items[1]).toMatchObject({type: 'textarea', name: 'p:json'});
+	});
+
+	it('reports an empty allowlist instead of opening a dialog', async () => {
+		stubFetch();
+		await boot({components: {enabled: true, allowlist: []}});
+
+		editor.buttons.sycomponent.onAction();
+		await flush();
+
+		expect(editor.dialogs).toHaveLength(0);
+		expect(editor.notifications[0].text).toBe('Aucun composant autorisé');
+	});
+});
