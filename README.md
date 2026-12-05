@@ -254,11 +254,33 @@ selection, or edits the slot under the caret (prefilled), POSTs `key`, `value`
 and `lang` to `translate-url`, updates every occurrence and reports a refusal
 in a HugeRTE notification instead of losing the value.
 
-Insertion and edition of a component still belong to the consumer: a double
-click on a component dispatches `sycomponentedit` on the editor (listen to it
-from `wysiwyg:ready`, `event.detail.editor`), and the consumer opens its own
-dialog. That is what remains before the `sycomponent` dialog can be called
-complete.
+`sycomponent` ships its own dialog, driven by the catalogue: the **Composant**
+toolbar button inserts, a double click and the context-menu entry
+(*Modifier le composant*) edit. The catalogue comes from `components.metadata`
+(embedded by `Config` when there is no endpoint) or `components.metadataUrl`
+(`{components: {Class: {label, slot, parameters}}}`); one field is rendered per
+constructor parameter (`string`, `text`, `int`, `float`, `bool`, `array`,
+`json`), with `*` on required ones and defaults prefilled. Arguments are
+sent as JSON in `data-sycomponent-args`; an empty optional field is omitted so
+the constructor applies its own default. Editing keeps the source slot, POSTs
+`component` + `args` to `render-url` (`{status: 'ok', html}`) and replaces the
+locked rendering; a component that is no longer in the allowlist is still
+editable (the select is extended with it) but cannot be created.
+
+A consumer that wants its own dialog keeps it: listen to `sycomponentedit` on
+the editor (from `wysiwyg:ready`, `event.detail.editor`) and the plugin
+delegates the double click instead of opening its own.
+
+The context menu is not `editor.ui.registry.addContextMenu()`: HugeRTE never
+opens that one on a `contenteditable="false"` block. Components and
+translations therefore get a small menu owned by the plugin (created while it
+is shown, `data-mce-bogus="all"`, so it never reaches the saved content), with
+*Modifier / Supprimer* entries. Editable text keeps the native menu.
+
+Two HugeRTE pitfalls this dialog had to work around: a dialog dropdown is a
+`selectbox` (a `select` item throws *The chosen schema did not exist* and no
+dialog appears), and `editor.getBody()` is still `null` in a plugin
+initializer — the menu is installed on `init`.
 
 ### Templates
 
