@@ -34,6 +34,7 @@ export function installHugerte() {
 			dialogs: [],
 			notifications: [],
 			buttons: {},
+			icons: {},
 			menuItems: {},
 			contextMenus: {},
 			selection: {
@@ -75,6 +76,9 @@ export function installHugerte() {
 				registry: {
 					addButton(name, spec) {
 						editor.buttons[name] = spec;
+					},
+					addIcon(name, svg) {
+						editor.icons[name] = svg;
 					},
 					addMenuItem(name, spec) {
 						editor.menuItems[name] = spec;

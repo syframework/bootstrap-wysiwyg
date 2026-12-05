@@ -482,8 +482,11 @@
 		var registry = editor.ui && editor.ui.registry;
 		if (!registry) return;
 
+		registerIcons(registry);
 		if (typeof registry.addButton === 'function') {
 			registry.addButton('sycomponent', {
+				icon: 'sycomponent',
+				// Kept for a menu entry or a registry without the icon.
 				text: 'Composant',
 				tooltip: 'Insérer un composant',
 				onAction: function () {
@@ -504,7 +507,9 @@
 		if (!sy.translations || typeof sy.translations !== 'object') return;
 		var text = labels(editor);
 
+		registerIcons(editor.ui.registry);
 		editor.ui.registry.addButton('sytranslate', {
+			icon: 'sytranslate',
 			text: 'Traduire',
 			tooltip: text.add,
 			onAction: function () {
@@ -614,6 +619,28 @@
 		} catch (error) {
 			return null;
 		}
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Toolbar icons
+	 *
+	 * HugeRTE has no icon file convention: `addIcon()` takes the SVG markup.
+	 * The two paths below mirror `assets/js/plugins/sycomponent.svg` and
+	 * `sytranslate.svg` (still used by the CKEditor plugins), drawn in
+	 * `currentColor` so the button follows hover and disabled states.
+	 * ------------------------------------------------------------------ */
+
+	var ICONS = {
+		sycomponent: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="2 2 17 17"><g fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" transform="translate(3 3)"><path d="m8.49227788 1.06701593 5.00000002 2.85714286c.62315.35608571 1.0077221 1.01877259 1.0077221 1.73648628v4.67870983c0 .7177137-.3845721 1.3804006-1.0077221 1.7364863l-5.00000002 2.8571429c-.61486534.3513516-1.36969042.3513516-1.98455576 0l-5-2.8571429c-.62314999-.3560857-1.00772212-1.0187726-1.00772212-1.7364863v-4.67870983c0-.71771369.38457213-1.38040057 1.00772212-1.73648628l5-2.85714286c.61486534-.35135162 1.36969042-.35135162 1.98455576 0z"/><path d="m7.5 8.5v6.5"/><path d="m1 5 5.55180035 2.98943096c.59195265.31874373 1.30444665.31874373 1.8963993 0l5.55180035-2.98943096"/></g></svg>',
+		sytranslate: '<svg width="24" height="24" viewBox="0 0 21 21" xmlns="http://www.w3.org/2000/svg"><g fill="none" fill-rule="evenodd" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" transform="translate(2 2)"><path d="m16.5 8.5v-6c0-1.1045695-.8954305-2-2-2h-6c-1.1045695 0-2 .8954305-2 2v6c0 1.1045695.8954305 2 2 2h6c1.1045695 0 2-.8954305 2-2z"/><path d="m4.5 6.50344846h-2.00001427c-1.1045695 0-2 .8954305-2 2v5.99943324c0 1.1045695.8954305 2 2 2h.00345627l6.00001428-.0103718c1.10321833-.0019065 1.99654372-.8967771 1.99654372-1.999997v-1.9925129"/><g transform="translate(2.502 9.5)"><path d="m2.998 1.003h-3"/><path d="m4.49841597 2.5c-.33333333.33333333-.66666667.66666667-1 1s-1.16666667.83333333-2.5 1.5"/><path d="m.99841597 1.00316806c.33333333 1.16613866.83333333 1.99894398 1.5 2.49841597s1.5.99894398 2.5 1.49841597"/></g><g transform="translate(8.5 2.5)"><path d="m3 0-3 6"/><path d="m3 0 3 6"/><path d="m3 2v4" transform="matrix(0 1 -1 0 7 1)"/></g></g></svg>'
+	};
+
+	/** Register the `sy*` icons once per editor registry. */
+	function registerIcons(registry) {
+		if (!registry || typeof registry.addIcon !== 'function') return;
+		Object.keys(ICONS).forEach(function (name) {
+			registry.addIcon(name, ICONS[name]);
+		});
 	}
 
 	/** Dialog field suffix: `p:` keeps our names apart from `component`. */

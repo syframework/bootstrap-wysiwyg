@@ -220,11 +220,14 @@ describe('translations', () => {
 		expect(serialize()).toBe('<div data-sycomponent="Contact" data-sycomponent-args="">{"greeting"}</div>');
 	});
 
-	it('registers the sytranslate toolbar button', async () => {
+	it('registers the sytranslate toolbar button with its icon', async () => {
 		await boot(sy);
 
 		expect(editor.buttons.sytranslate).toBeDefined();
+		expect(editor.buttons.sytranslate.icon).toBe('sytranslate');
 		expect(editor.buttons.sytranslate.text).toBe('Traduire');
+		expect(editor.icons.sytranslate).toContain('<svg');
+		expect(editor.icons.sytranslate).toContain('currentColor');
 	});
 
 	it('inserts a new slot from the dialog and posts it', async () => {
@@ -354,11 +357,15 @@ describe('component dialog', () => {
 		return {posts, mock};
 	}
 
-	it('registers the sycomponent toolbar button', async () => {
+	it('registers the sycomponent toolbar button with its icon', async () => {
 		await boot(sy);
 
 		expect(editor.buttons.sycomponent).toBeDefined();
+		expect(editor.buttons.sycomponent.icon).toBe('sycomponent');
+		// A menu entry or a registry without icons still has a label.
 		expect(editor.buttons.sycomponent.text).toBe('Composant');
+		expect(editor.icons.sycomponent).toContain('<svg');
+		expect(editor.icons.sycomponent).toContain('currentColor');
 	});
 
 	it('uses the metadata to build one field per constructor parameter', async () => {
