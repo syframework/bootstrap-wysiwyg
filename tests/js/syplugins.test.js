@@ -199,8 +199,12 @@ describe('translations', () => {
 		expect(span.getAttribute('data-key')).toBe('greeting');
 		expect(span.textContent).toBe('Bonjour');
 		expect(span.classList.contains('mceNonEditable')).toBe(true);
+		// The masking runs after the parser: without an explicit attribute the
+		// span would stay editable (HugeRTE only converts the class on parse).
+		expect(span.getAttribute('contenteditable')).toBe('false');
 
 		expect(serialize()).toBe('<p>Say {"greeting"} now</p>');
+		expect(serialize()).not.toContain('contenteditable');
 	});
 
 	it('falls back to the key when the value is unknown', async () => {
@@ -252,6 +256,7 @@ describe('translations', () => {
 
 		const span = editor.getBody().querySelector('span.sytranslate[data-key="farewell"]');
 		expect(span.textContent).toBe('Au revoir');
+		expect(span.getAttribute('contenteditable')).toBe('false');
 		expect(serialize()).toContain('{"farewell"}');
 
 		expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -612,15 +617,16 @@ describe('component dialog', () => {
 		expect(buttons[0].textContent).toBe('Modifier le composant');
 		expect(buttons[1].textContent).toBe('Supprimer le composant');
 
-		// `edit-block` for the edit entry, `remove` for the danger one, both
-		// taken from the editor registry and scaled down to the menu size.
+		// `edit-block` pour modifier, `remove` pour l'entrée destructrice : les
+		// icônes gardent la taille native de HugeRTE (24 px, celle du menu
+		// contextuel officiel).
 		buttons.forEach((button) => {
 			const svg = button.querySelector('.sy-wysiwyg-menu-icon svg');
 			expect(svg).not.toBeNull();
-			expect(svg.getAttribute('width')).toBe('16');
-			expect(svg.getAttribute('height')).toBe('16');
+			expect(svg.getAttribute('width')).toBe('24');
+			expect(svg.getAttribute('height')).toBe('24');
 			expect(svg.style.fill).toBe('currentColor');
-			// Sans `viewBox`, réduire la boîte rogne le tracé au lieu de le mettre à l'échelle.
+			// Sans `viewBox` explicite, la moindre mise à l'échelle rognerait le tracé.
 			expect(svg.getAttribute('viewBox')).toBe('0 0 24 24');
 		});
 		expect(buttons[0].querySelector('svg').innerHTML).toContain('M4 4h8v8H4z');

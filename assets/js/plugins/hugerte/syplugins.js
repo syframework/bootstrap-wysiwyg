@@ -113,10 +113,22 @@
 		if ((node.getAttribute('class') || '').trim() === '') node.removeAttribute('class');
 	}
 
+	/**
+	 * Make a node non editable in place.
+	 *
+	 * `contenteditable="false"` is set explicitly: HugeRTE only converts the
+	 * `mceNonEditable` class while *parsing* content, and the masking below
+	 * writes the DOM after the parser ran (components and translation spans
+	 * would otherwise stay editable).
+	 */
+	function lockNonEditable(node) {
+		node.setAttribute('contenteditable', 'false');
+		node.classList.add('mceNonEditable');
+	}
+
 	function lockHtmlBlocks(root) {
 		Array.prototype.forEach.call(root.querySelectorAll('[data-sylock="html"]'), function (node) {
-			node.setAttribute('contenteditable', 'false');
-			node.classList.add('mceNonEditable');
+			lockNonEditable(node);
 		});
 	}
 
@@ -142,8 +154,7 @@
 			if (slot.charAt(0) !== '{') slot = slots[key] || '{SYCOMPONENT}';
 			node.setAttribute('data-sycomponent-slot', slot);
 			if (typeof rendered[key] === 'string' && rendered[key] !== '') node.innerHTML = rendered[key];
-			node.setAttribute('contenteditable', 'false');
-			node.classList.add('mceNonEditable');
+			lockNonEditable(node);
 		});
 	}
 
@@ -181,9 +192,10 @@
 			text.replace(/\{"([^"]+)"\}/g, function (match, key, offset) {
 				if (offset > last) fragment.appendChild(doc.createTextNode(text.slice(last, offset)));
 				var span = doc.createElement('span');
-				span.className = 'sytranslate mceNonEditable';
+				span.className = 'sytranslate';
 				span.setAttribute('data-key', key);
 				span.textContent = typeof values[key] === 'string' ? values[key] : key;
+				lockNonEditable(span);
 				fragment.appendChild(span);
 				last = offset + match.length;
 				return match;
@@ -253,10 +265,20 @@
 
 	function insertTranslation(editor, key, value) {
 		var span = editor.getDoc().createElement('span');
-		span.className = 'sytranslate mceNonEditable';
+		span.className = 'sytranslate';
 		span.setAttribute('data-key', key);
 		span.textContent = value;
 		editor.insertContent(span.outerHTML);
+		// `insertContent` runs the parser, which drops the lock attribute of a
+		// node that never went through `SetContent`: lock the inserted span.
+		lockTranslations(editor.getBody());
+	}
+
+	/** Re-lock every translation span, the masking pass may have rewritten it. */
+	function lockTranslations(root) {
+		Array.prototype.forEach.call(root.querySelectorAll('span.sytranslate[data-key]'), function (span) {
+			lockNonEditable(span);
+		});
 	}
 
 	function openDialog(editor, node) {
@@ -343,16 +365,17 @@
 	}
 
 	function styleMenu(menu, items) {
-		menu.style.cssText = 'position:fixed;z-index:2147483000;min-width:190px;padding:4px;margin:0;'
-			+ 'background:#fff;border:1px solid rgba(0,0,0,.15);border-radius:6px;'
-			+ 'box-shadow:0 4px 14px rgba(0,0,0,.18);font:13px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;'
+		menu.style.cssText = 'position:fixed;z-index:2147483000;min-width:190px;padding:0 4px;margin:0;'
+			+ 'background:#fff;border:1px solid rgba(0,0,0,0);border-radius:6px;'
+			+ 'box-shadow:0 0 2px rgba(34,47,62,.2),0 4px 8px rgba(34,47,62,.15);'
+			+ 'font:400 14px/24px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Oxygen-Sans,Ubuntu,Cantarell,"Helvetica Neue",sans-serif;'
 			+ 'display:block;list-style:none;color:#222';
 		items.forEach(function (button) {
-			button.style.cssText = 'display:block;width:100%;padding:6px 10px;border:0;border-radius:4px;'
-				+ 'background:transparent;text-align:left;cursor:pointer;font:inherit;'
-				+ 'color:' + (button.dataset.danger === '1' ? '#a61b29' : 'inherit');
+			button.style.cssText = 'display:flex;align-items:center;gap:8px;width:100%;padding:4px 8px;'
+				+ 'border:0;border-radius:3px;background:transparent;text-align:left;cursor:pointer;'
+				+ 'font:inherit;color:' + (button.dataset.danger === '1' ? '#a61b29' : 'inherit');
 			button.addEventListener('mouseenter', function () {
-				button.style.background = button.dataset.danger === '1' ? '#f8d7da' : '#e9ecef';
+				button.style.background = button.dataset.danger === '1' ? '#fbe9eb' : '#f0f0f0';
 			});
 			button.addEventListener('mouseleave', function () {
 				button.style.background = 'transparent';
@@ -360,7 +383,7 @@
 		});
 	}
 
-	/** A 16px slot holding an icon of the registry, `null` when unavailable. */
+	/** A 24px slot holding an icon of the registry, `null` when unavailable. */
 	function iconSlot(doc, editor, name) {
 		var markup = iconMarkup(editor, name);
 		if (!markup) return null;
@@ -368,19 +391,20 @@
 		slot.className = 'sy-wysiwyg-menu-icon';
 		slot.setAttribute('aria-hidden', 'true');
 		slot.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;'
-			+ 'width:16px;height:16px;margin-right:7px;vertical-align:-3px;flex:0 0 16px';
+			+ 'width:24px;height:24px;flex:0 0 24px';
 		slot.innerHTML = markup;
 		var svg = slot.querySelector('svg');
 		if (svg) {
-			// HugeRTE ships 24px icons without a `viewBox`: without it, shrinking
-			// the box clips the path instead of scaling it.
+			// The registry icons are 24px and have no `viewBox`: keep the native
+			// size (a smaller box would clip the path) and add the `viewBox` so a
+			// consumer can scale the menu down if it needs to.
 			if (!svg.getAttribute('viewBox')) svg.setAttribute('viewBox', '0 0 24 24');
-			svg.setAttribute('width', '16');
-			svg.setAttribute('height', '16');
+			svg.setAttribute('width', '24');
+			svg.setAttribute('height', '24');
 			svg.style.fill = 'currentColor';
 			svg.style.display = 'block';
-			svg.style.width = '16px';
-			svg.style.height = '16px';
+			svg.style.width = '24px';
+			svg.style.height = '24px';
 		}
 		return slot;
 	}
@@ -448,7 +472,7 @@
 				if (slot) button.appendChild(slot);
 				var label = doc.createElement('span');
 				label.textContent = entry.label;
-				label.style.cssText = 'vertical-align:middle';
+				label.style.cssText = 'white-space:nowrap';
 				button.appendChild(label);
 				// Keep the caret and the selection: a `mousedown` inside the menu
 				// must not blur the editable area before the click lands.
@@ -1095,6 +1119,7 @@
 			if (!body) return;
 			if (sy.components && sy.components.enabled !== false) maskComponents(editor, body, sy);
 			maskTranslations(editor, body, sy);
+			lockTranslations(body);
 			storeAttributes(body);
 			lockHtmlBlocks(body);
 		}
