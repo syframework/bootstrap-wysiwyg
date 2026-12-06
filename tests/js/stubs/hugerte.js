@@ -11,6 +11,12 @@ function clone(value) {
 	return JSON.parse(JSON.stringify(value));
 }
 
+/** Two icons of the real HugeRTE set, enough to assert the menu rendering. */
+const EDITOR_ICONS = {
+	'edit-block': '<svg width="24" height="24"><path fill-rule="nonzero" d="M4 4h8v8H4z"/></svg>',
+	remove: '<svg width="24" height="24"><path fill-rule="nonzero" d="M6 6h12v12H6z"/></svg>',
+};
+
 /**
  * Install a fresh stub on `window` and return its inspection API.
  *
@@ -83,6 +89,11 @@ export function installHugerte(options = {}) {
 							editor.icons[name] = svg;
 						},
 					} : {}),
+					// The real registry also exposes the icons of the theme and
+					// of the loaded plugins; the menu reads them from here.
+					getAll() {
+						return {icons: withIcons ? {...EDITOR_ICONS, ...editor.icons} : {}};
+					},
 					addMenuItem(name, spec) {
 						editor.menuItems[name] = spec;
 					},

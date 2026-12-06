@@ -600,6 +600,45 @@ describe('component dialog', () => {
 		expect(serialize()).toBe('<p>Dit </p>');
 	});
 
+	it('shows a HugeRTE icon on each context menu entry', async () => {
+		stubFetch();
+		await boot(sy, '<p>page</p><div data-sycomponent="Contact" data-sycomponent-args="">{CONTACT_FORM}</div>');
+
+		editor.getBody().querySelector('[data-sycomponent]')
+			.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 40, clientY: 60}));
+
+		const buttons = Array.from(document.querySelectorAll('.sy-wysiwyg-menu button'));
+		expect(buttons).toHaveLength(2);
+		expect(buttons[0].textContent).toBe('Modifier le composant');
+		expect(buttons[1].textContent).toBe('Supprimer le composant');
+
+		// `edit-block` for the edit entry, `remove` for the danger one, both
+		// taken from the editor registry and scaled down to the menu size.
+		buttons.forEach((button) => {
+			const svg = button.querySelector('.sy-wysiwyg-menu-icon svg');
+			expect(svg).not.toBeNull();
+			expect(svg.getAttribute('width')).toBe('16');
+			expect(svg.getAttribute('height')).toBe('16');
+			expect(svg.style.fill).toBe('currentColor');
+			// Sans `viewBox`, réduire la boîte rogne le tracé au lieu de le mettre à l'échelle.
+			expect(svg.getAttribute('viewBox')).toBe('0 0 24 24');
+		});
+		expect(buttons[0].querySelector('svg').innerHTML).toContain('M4 4h8v8H4z');
+		expect(buttons[1].querySelector('svg').innerHTML).toContain('M6 6h12v12H6z');
+	});
+
+	it('keeps plain labels when the registry exposes no icon', async () => {
+		stubFetch();
+		await boot(sy, '<p>Dit {"greeting"}</p>', {icons: false});
+
+		editor.getBody().querySelector('span.sytranslate')
+			.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 20, clientY: 30}));
+
+		const buttons = Array.from(document.querySelectorAll('.sy-wysiwyg-menu button'));
+		expect(buttons.map((button) => button.textContent)).toEqual(['Modifier la traduction', 'Supprimer la traduction']);
+		expect(document.querySelector('.sy-wysiwyg-menu svg')).toBeNull();
+	});
+
 	it('opens its own dialog on a double click when no consumer listens', async () => {
 		stubFetch();
 		await boot(sy, '<div data-sycomponent="Contact" data-sycomponent-args="">{CONTACT_FORM}</div>');

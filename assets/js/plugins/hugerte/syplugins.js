@@ -322,6 +322,26 @@
 		else run();
 	}
 
+	/**
+	 * SVG markup of a HugeRTE icon, read from the editor icon registry so the
+	 * menu reuses the toolbar set instead of shipping its own assets.
+	 *
+	 * The registry only exposes the icons of the loaded theme and plugins, and
+	 * older builds (or the test stub) may not provide `getAll()`: an empty
+	 * string then degrades the entry to a plain label.
+	 *
+	 * @returns {string} SVG source, `''` when the icon is unknown.
+	 */
+	function iconMarkup(editor, name) {
+		if (!name) return '';
+		try {
+			var icons = editor.ui.registry.getAll().icons || {};
+			return icons[name] || '';
+		} catch (error) {
+			return '';
+		}
+	}
+
 	function styleMenu(menu, items) {
 		menu.style.cssText = 'position:fixed;z-index:2147483000;min-width:190px;padding:4px;margin:0;'
 			+ 'background:#fff;border:1px solid rgba(0,0,0,.15);border-radius:6px;'
@@ -329,7 +349,8 @@
 			+ 'display:block;list-style:none;color:#222';
 		items.forEach(function (button) {
 			button.style.cssText = 'display:block;width:100%;padding:6px 10px;border:0;border-radius:4px;'
-				+ 'background:transparent;text-align:left;cursor:pointer;font:inherit;color:inherit';
+				+ 'background:transparent;text-align:left;cursor:pointer;font:inherit;'
+				+ 'color:' + (button.dataset.danger === '1' ? '#a61b29' : 'inherit');
 			button.addEventListener('mouseenter', function () {
 				button.style.background = button.dataset.danger === '1' ? '#f8d7da' : '#e9ecef';
 			});
@@ -339,19 +360,44 @@
 		});
 	}
 
+	/** A 16px slot holding an icon of the registry, `null` when unavailable. */
+	function iconSlot(doc, editor, name) {
+		var markup = iconMarkup(editor, name);
+		if (!markup) return null;
+		var slot = doc.createElement('span');
+		slot.className = 'sy-wysiwyg-menu-icon';
+		slot.setAttribute('aria-hidden', 'true');
+		slot.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;'
+			+ 'width:16px;height:16px;margin-right:7px;vertical-align:-3px;flex:0 0 16px';
+		slot.innerHTML = markup;
+		var svg = slot.querySelector('svg');
+		if (svg) {
+			// HugeRTE ships 24px icons without a `viewBox`: without it, shrinking
+			// the box clips the path instead of scaling it.
+			if (!svg.getAttribute('viewBox')) svg.setAttribute('viewBox', '0 0 24 24');
+			svg.setAttribute('width', '16');
+			svg.setAttribute('height', '16');
+			svg.style.fill = 'currentColor';
+			svg.style.display = 'block';
+			svg.style.width = '16px';
+			svg.style.height = '16px';
+		}
+		return slot;
+	}
+
 	/**
 	 * Entries for the node under the pointer, `null` when the node has none.
 	 *
-	 * @returns {Array<{label: string, danger: boolean, run: Function}>|null}
+	 * @returns {Array<{label: string, icon: string, danger: boolean, run: Function}>|null}
 	 */
 	function menuEntries(editor, node) {
 		var component = componentAt(editor, node);
 		if (component) {
 			return [
-				{label: 'Modifier le composant', run: function () {
+				{label: 'Modifier le composant', icon: 'edit-block', run: function () {
 					editComponent(editor, component);
 				}},
-				{label: 'Supprimer le composant', danger: true, run: function () {
+				{label: 'Supprimer le composant', icon: 'remove', danger: true, run: function () {
 					removeNode(editor, component);
 				}}
 			];
@@ -360,10 +406,10 @@
 		var span = editor.dom.getParent(node, 'span.sytranslate[data-key]', editor.getBody());
 		if (span) {
 			return [
-				{label: 'Modifier la traduction', run: function () {
+				{label: 'Modifier la traduction', icon: 'edit-block', run: function () {
 					openDialog(editor, span);
 				}},
-				{label: 'Supprimer la traduction', danger: true, run: function () {
+				{label: 'Supprimer la traduction', icon: 'remove', danger: true, run: function () {
 					removeNode(editor, span);
 				}}
 			];
@@ -397,8 +443,13 @@
 			var buttons = entries.map(function (entry) {
 				var button = doc.createElement('button');
 				button.type = 'button';
-				button.textContent = entry.label;
 				button.dataset.danger = entry.danger ? '1' : '0';
+				var slot = iconSlot(doc, editor, entry.icon);
+				if (slot) button.appendChild(slot);
+				var label = doc.createElement('span');
+				label.textContent = entry.label;
+				label.style.cssText = 'vertical-align:middle';
+				button.appendChild(label);
 				// Keep the caret and the selection: a `mousedown` inside the menu
 				// must not blur the editable area before the click lands.
 				button.addEventListener('mousedown', function (event) {
