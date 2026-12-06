@@ -459,23 +459,64 @@ describe('component dialog', () => {
 		expect(posts).toHaveLength(0);
 	});
 
-	it('reopens the dialog when another component is selected', async () => {
+	it('redraws the fields when another component is selected', async () => {
 		stubFetch();
 		await boot(sy);
 
 		editor.buttons.sycomponent.onAction();
 		await flush();
-		const close = vi.fn();
-		editor.dialogs[0].onSubmit({
-			getData: () => ({component: 'Map', 'p:email': 'a@b.c', 'p:subject': '', 'p:compact': ''}),
-			close,
-		});
+
+		const dialog = editor.dialogs[0];
+		const redialed = [];
+		const api = {getData: () => ({component: 'Map'}), redial: (spec) => redialed.push(spec)};
+
+		dialog.onChange(api, {name: 'component'});
+
+		expect(redialed).toHaveLength(1);
+		expect(redialed[0].initialData.component).toBe('Map');
+		// The body is rebuilt for the new component: a `select` body is static.
+		expect(redialed[0].body.items.map((item) => item.name)).toEqual(['component', 'p:zoom']);
+		expect(redialed[0].body.items[0].items.map((item) => item.value)).toEqual(['Contact', 'Map']);
+		expect(redialed[0].title).toBe('Insérer un composant');
+
+		// Another field, or the same component, never redraws the dialog.
+		dialog.onChange(api, {name: 'p:subject'});
+		dialog.onChange({getData: () => ({component: 'Contact'}), redial: (spec) => redialed.push(spec)}, {name: 'component'});
+		expect(redialed).toHaveLength(1);
+	});
+
+	it('turns an edited widget into another component instead of inserting one', async () => {
+		const {posts} = stubFetch('<div class="card poc-map">carte</div>');
+		await boot({
+			...sy,
+			slots: {Contact: '{CONTACT_FORM}'},
+			rendered: {Contact: '<form class="contact"></form>'},
+		}, '<div data-sycomponent="Contact" data-sycomponent-args="{&quot;email&quot;:&quot;a@b.c&quot;}">{CONTACT_FORM}</div>');
+
+		const component = editor.getBody().querySelector('[data-sycomponent]');
+		editor.fire('dblclick', {target: component, preventDefault() {}});
 		await flush();
 
-		expect(close).toHaveBeenCalled();
-		expect(editor.dialogs).toHaveLength(2);
-		expect(editor.dialogs[1].initialData).toMatchObject({component: 'Map', 'p:zoom': ''});
-		expect(editor.getBody().querySelector('[data-sycomponent]')).toBeNull();
+		const dialog = editor.dialogs[0];
+		expect(dialog.initialData['p:email']).toBe('a@b.c');
+
+		const redialed = [];
+		dialog.onChange({getData: () => ({component: 'Map'}), redial: (spec) => redialed.push(spec)}, {name: 'component'});
+		// The fields of `Map` are empty: the previous arguments are not reused.
+		expect(redialed[0].initialData).toEqual({component: 'Map', 'p:zoom': ''});
+
+		redialed[0].onSubmit({getData: () => ({component: 'Map', 'p:zoom': '8'}), close: vi.fn()});
+		await flush();
+
+		const nodes = editor.getBody().querySelectorAll('[data-sycomponent]');
+		expect(nodes).toHaveLength(1);
+		expect(nodes[0]).toBe(component);
+		expect(component.getAttribute('data-sycomponent')).toBe('Map');
+		expect(component.getAttribute('data-sycomponent-args')).toBe('{"zoom":8}');
+		expect(component.innerHTML).toBe('<div class="card poc-map">carte</div>');
+		expect(posts).toHaveLength(1);
+		expect(JSON.parse(posts[0].body.get('args'))).toEqual({zoom: 8});
+		expect(serialize()).toContain('{MAP}');
 	});
 
 	it('edits a component, keeps its slot and refreshes the render', async () => {

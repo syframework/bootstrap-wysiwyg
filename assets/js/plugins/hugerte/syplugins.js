@@ -839,112 +839,125 @@
 	function openComponentDialog(editor, editing, wanted) {
 		catalogue(editor).then(function (map) {
 			var list = allowlist(editor);
-			var current = editing
+			var start = editing
 				? editing.getAttribute('data-sycomponent')
 				: (wanted && list.indexOf(String(wanted)) !== -1 ? wanted : list[0]);
-			if (!editing && list.indexOf(String(current)) === -1) {
-				report(editor, list.length === 0 ? 'Aucun composant autorisé' : 'Composant non autorisé : ' + current);
+
+			if (!editing && list.indexOf(String(start)) === -1) {
+				report(editor, list.length === 0 ? 'Aucun composant autorisé' : 'Composant non autorisé : ' + start);
 				return;
 			}
-			// Editing never hides an existing component, even when the allowlist
-			// has moved on since it was inserted.
-			if (editing && list.indexOf(String(current)) === -1) list = [current].concat(list);
 
-			var parameters = parametersFor(editor, current, map);
-			var values = editing ? parseArgs(editing.getAttribute('data-sycomponent-args')) : null;
+			/**
+			 * Dialog body for one component.
+			 *
+			 * HugeRTE renders the body once: switching the component needs a new
+			 * spec, which `onChange` hands to `api.redial()`.
+			 */
+			function specFor(component) {
+				var names = list.slice();
+				// Editing never hides an existing component, even when the
+				// allowlist has moved on since it was inserted.
+				if (names.indexOf(String(component)) === -1) names.unshift(String(component));
 
-			var items = [{
-				type: 'selectbox',
-				name: 'component',
-				label: 'Composant',
-				items: list.map(function (name) {
-					return {text: labelFor(editor, name, map), value: name};
-				})
-			}];
-			if (parameters === null) {
-				items.push({type: 'textarea', name: FIELD + 'json', label: 'Arguments (JSON)'});
-			} else {
-				parameters.forEach(function (parameter) {
-					items.push(fieldItem(parameter));
-				});
-			}
+				var parameters = parametersFor(editor, component, map);
+				var unchanged = editing && editing.getAttribute('data-sycomponent') === component;
+				var values = unchanged ? parseArgs(editing.getAttribute('data-sycomponent-args')) : null;
 
-			var initialData = {component: current};
-			if (parameters === null) {
-				var raw = editing ? editing.getAttribute('data-sycomponent-args') : '';
-				initialData[FIELD + 'json'] = raw || '{}';
-			} else {
-				parameters.forEach(function (parameter) {
-					initialData[FIELD + parameter.name] = initialFieldValue(parameter, values);
-				});
-			}
+				var items = [{
+					type: 'selectbox',
+					name: 'component',
+					label: 'Composant',
+					items: names.map(function (name) {
+						return {text: labelFor(editor, name, map), value: name};
+					})
+				}];
+				var initialData = {component: component};
 
-			editor.windowManager.open({
-				title: editing ? 'Modifier le composant' : 'Insérer un composant',
-				size: 'normal',
-				body: {type: 'panel', items: items},
-				buttons: [
-					{type: 'cancel', name: 'cancel', text: 'Annuler'},
-					{type: 'submit', name: 'save', text: 'OK', primary: true}
-				],
-				initialData: initialData,
-				onSubmit: function (api) {
-					var data = api.getData();
-					var component = String(data.component || '');
-					if (component === '') return;
+				if (parameters === null) {
+					items.push({type: 'textarea', name: FIELD + 'json', label: 'Arguments (JSON)'});
+					var raw = unchanged ? editing.getAttribute('data-sycomponent-args') : '';
+					initialData[FIELD + 'json'] = raw || '{}';
+				} else {
+					parameters.forEach(function (parameter) {
+						items.push(fieldItem(parameter));
+						initialData[FIELD + parameter.name] = initialFieldValue(parameter, values);
+					});
+				}
 
-					// The fields belong to one component: switching reopens the
-					// dialog instead of applying another component's values.
-					if (component !== current) {
-						api.close();
-						openComponentDialog(editor, editing && editing.getAttribute('data-sycomponent') === component ? editing : null, component);
-						return;
-					}
+				return {
+					title: editing ? 'Modifier le composant' : 'Insérer un composant',
+					size: 'normal',
+					body: {type: 'panel', items: items},
+					buttons: [
+						{type: 'cancel', name: 'cancel', text: 'Annuler'},
+						{type: 'submit', name: 'save', text: 'OK', primary: true}
+					],
+					initialData: initialData,
+					onChange: function (api, details) {
+						// `details` only carries the field name; the value comes
+						// from `getData()`.
+						if (!details || details.name !== 'component') return;
+						var selected = String(api.getData().component || '');
+						if (selected === '' || selected === String(component)) return;
+						api.redial(specFor(selected));
+					},
+					onSubmit: function (api) {
+						var data = api.getData();
+						var args;
 
-					var args;
-					if (parameters === null) {
-						var json = String(data[FIELD + 'json'] || '{}').trim() || '{}';
-						try {
-							var parsed = JSON.parse(json);
-							if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-								report(editor, 'Les arguments doivent être un objet JSON');
+						if (parameters === null) {
+							var json = String(data[FIELD + 'json'] || '{}').trim() || '{}';
+							try {
+								var parsed = JSON.parse(json);
+								if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+									report(editor, 'Les arguments doivent être un objet JSON');
+									return;
+								}
+							} catch (error) {
+								report(editor, 'Arguments JSON invalides');
 								return;
 							}
-						} catch (error) {
-							report(editor, 'Arguments JSON invalides');
-							return;
+							args = json;
+						} else {
+							args = readArguments(editor, parameters, data);
+							if (args === null) return;
 						}
-						args = json;
-					} else {
-						args = readArguments(editor, parameters, data);
-						if (args === null) return;
-					}
 
-					if (editing) {
-						var oldKey = componentKey(editing);
-						var oldComponent = editing.getAttribute('data-sycomponent');
-						editing.setAttribute('data-sycomponent', component);
-						if (args === '{}') editing.removeAttribute('data-sycomponent-args');
-						else editing.setAttribute('data-sycomponent-args', args);
+						if (editing) {
+							// The class may have changed through the selectbox:
+							// the widget keeps its place and takes the new
+							// component, its arguments and its source slot.
+							var oldKey = componentKey(editing);
+							var oldComponent = editing.getAttribute('data-sycomponent');
+							editing.setAttribute('data-sycomponent', component);
+							if (args === '{}') editing.removeAttribute('data-sycomponent-args');
+							else editing.setAttribute('data-sycomponent-args', args);
 
-						var slots = settings(editor).slots || (settings(editor).slots = {});
-						var newKey = componentKey(editing);
-						var rendered = settings(editor).rendered || (settings(editor).rendered = {});
-						if (typeof slots[newKey] === 'undefined') {
-							slots[newKey] = oldComponent === component && typeof slots[oldKey] === 'string'
-								? slots[oldKey]
-								: slotFor(editor, component);
+							var slots = settings(editor).slots || (settings(editor).slots = {});
+							var newKey = componentKey(editing);
+							var rendered = settings(editor).rendered || (settings(editor).rendered = {});
+							if (typeof slots[newKey] === 'undefined') {
+								slots[newKey] = oldComponent === component && typeof slots[oldKey] === 'string'
+									? slots[oldKey]
+									: slotFor(editor, component);
+							}
+							// A new class means a new source slot: the saved HTML
+							// must not keep the previous `{SLOT}`.
+							editing.setAttribute('data-sycomponent-slot', slots[newKey]);
+							// The arguments are the identity of the render: drop
+							// the stale one instead of keeping a copy per set.
+							if (oldKey !== newKey) delete rendered[oldKey];
+							refreshComponent(editor, editing);
+						} else {
+							insertComponent(editor, component, args);
 						}
-						// The arguments are the identity of the render: drop the
-						// stale one instead of keeping a copy per argument set.
-						if (oldKey !== newKey) delete rendered[oldKey];
-						refreshComponent(editor, editing);
-					} else {
-						insertComponent(editor, component, args);
+						api.close();
 					}
-					api.close();
-				}
-			});
+				};
+			}
+
+			editor.windowManager.open(specFor(start));
 		});
 	}
 
