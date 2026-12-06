@@ -52,6 +52,9 @@ class ConfigTest extends TestCase {
 		$this->assertSame('', $config['imageClass']);
 		$this->assertFalse($config['imageStripStyle']);
 		$this->assertFalse($config['blocksIndent']);
+		// The ghost insertion block is opt-in: a consumer keeps the plain
+		// toolbar path until it asks for it.
+		$this->assertFalse($config['insertLine']);
 		$this->assertTrue($config['guardUnload']);
 		$this->assertFalse($config['components']['enabled']);
 		$this->assertArrayNotHasKey('reportOnly', $config['components']);
@@ -75,6 +78,14 @@ class ConfigTest extends TestCase {
 		$this->assertTrue($config['imageStripStyle']);
 		$this->assertTrue($config['blocksIndent']);
 		$this->assertSame(['text-start', 'text-center', 'text-end', 'text-justify'], $config['alignClasses']);
+	}
+
+	/** The ghost block is its own option, independent from `blocks-indent`. */
+	public function testInsertLineOption() {
+		$config = Config::resolve($this->options(['insert-line' => true]))->toArray();
+
+		$this->assertTrue($config['insertLine']);
+		$this->assertFalse($config['blocksIndent']);
 	}
 
 	public function testAlignClassesRejectsMoreThanFourEntries() {

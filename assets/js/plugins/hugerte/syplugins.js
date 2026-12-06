@@ -410,6 +410,101 @@
 	}
 
 	/**
+	 * Show the shared menu at `x` / `y` (viewport coordinates of the editor
+	 * document).
+	 *
+	 * Entries are `{label, icon, danger, run}`; `icon` names an icon of the
+	 * HugeRTE registry and is skipped when the build has none.
+	 *
+	 * The menu only exists while it is shown: HugeRTE cleans the editor
+	 * document on `init` / `SetContent`, so a permanent node would vanish, and
+	 * `data-mce-bogus` keeps it out of the saved content meanwhile.
+	 *
+	 * @returns {{element: Element, close: Function}|null}
+	 */
+	function openMenu(editor, x, y, entries) {
+		closeMenu(editor);
+		var doc = editor.getDoc();
+		if (!doc || !doc.body) return null;
+
+		var menu = doc.createElement('div');
+		menu.className = MENU_CLASS;
+		menu.setAttribute('contenteditable', 'false');
+		menu.setAttribute('data-mce-bogus', 'all');
+		doc.body.appendChild(menu);
+
+		var buttons = entries.map(function (entry) {
+			var button = doc.createElement('button');
+			button.type = 'button';
+			button.dataset.danger = entry.danger ? '1' : '0';
+			var slot = iconSlot(doc, editor, entry.icon);
+			if (slot) button.appendChild(slot);
+			var label = doc.createElement('span');
+			label.textContent = entry.label;
+			label.style.cssText = 'white-space:nowrap';
+			button.appendChild(label);
+			// Keep the caret and the selection: a `mousedown` inside the menu
+			// must not blur the editable area before the click lands.
+			button.addEventListener('mousedown', function (event) {
+				event.preventDefault();
+				event.stopPropagation();
+			});
+			button.addEventListener('click', function (event) {
+				event.preventDefault();
+				event.stopPropagation();
+				close();
+				entry.run();
+			});
+			menu.appendChild(button);
+			return button;
+		});
+		styleMenu(menu, buttons);
+		menu.style.display = 'block';
+
+		var view = doc.defaultView || window;
+		var box = menu.getBoundingClientRect();
+		menu.style.left = Math.max(4, Math.min(x, view.innerWidth - box.width - 4)) + 'px';
+		menu.style.top = Math.max(4, Math.min(y, view.innerHeight - box.height - 4)) + 'px';
+
+		var closed = false;
+
+		function onOutside(event) {
+			if (!menu.contains(event.target)) close();
+		}
+
+		function onDismiss() {
+			close();
+		}
+
+		var api = {
+			element: menu,
+			close: close
+		};
+
+		function close() {
+			if (closed) return;
+			closed = true;
+			doc.removeEventListener('mousedown', onOutside, true);
+			doc.removeEventListener('scroll', onDismiss, true);
+			if (view && view.removeEventListener) view.removeEventListener('blur', onDismiss);
+			if (menu.parentNode) menu.parentNode.removeChild(menu);
+			if (editor.__syMenu === api) editor.__syMenu = null;
+		}
+
+		doc.addEventListener('mousedown', onOutside, true);
+		doc.addEventListener('scroll', onDismiss, true);
+		if (view && view.addEventListener) view.addEventListener('blur', onDismiss);
+
+		editor.__syMenu = api;
+		return api;
+	}
+
+	/** Close the menu of this editor, if any. */
+	function closeMenu(editor) {
+		if (editor.__syMenu) editor.__syMenu.close();
+	}
+
+	/**
 	 * Entries for the node under the pointer, `null` when the node has none.
 	 *
 	 * @returns {Array<{label: string, icon: string, danger: boolean, run: Function}>|null}
@@ -417,14 +512,20 @@
 	function menuEntries(editor, node) {
 		var component = componentAt(editor, node);
 		if (component) {
-			return [
-				{label: 'Modifier le composant', icon: 'edit-block', run: function () {
-					editComponent(editor, component);
-				}},
-				{label: 'Supprimer le composant', icon: 'remove', danger: true, run: function () {
-					removeNode(editor, component);
-				}}
-			];
+			var entries = [];
+			if (insertLineEnabled(editor)) {
+				entries.push({label: 'Insérer un bloc après', icon: 'plus', run: function () {
+					var rect = component.getBoundingClientRect();
+					openMenu(editor, rect.right - 8, rect.bottom + 4, insertEntries(editor, afterAnchor(component)));
+				}});
+			}
+			entries.push({label: 'Modifier le composant', icon: 'edit-block', run: function () {
+				editComponent(editor, component);
+			}});
+			entries.push({label: 'Supprimer le composant', icon: 'remove', danger: true, run: function () {
+				removeNode(editor, component);
+			}});
+			return entries;
 		}
 
 		var span = editor.dom.getParent(node, 'span.sytranslate[data-key]', editor.getBody());
@@ -442,65 +543,13 @@
 	}
 
 	function installContextMenu(editor) {
-		var doc = editor.getDoc();
 		var root = editor.getBody();
-		if (!doc || !root) return;
-
-		// The menu only exists while it is shown: HugeRTE cleans the editor
-		// document on `init` / `SetContent`, so a permanent node would vanish
-		// (and `data-mce-bogus` marks it out of the saved content meanwhile).
-		var menu = null;
-
-		function close() {
-			if (!menu) return;
-			if (menu.parentNode) menu.parentNode.removeChild(menu);
-			menu = null;
-		}
-
-		function open(x, y, entries) {
-			close();
-			menu = doc.createElement('div');
-			menu.className = MENU_CLASS;
-			menu.setAttribute('contenteditable', 'false');
-			menu.setAttribute('data-mce-bogus', 'all');
-			doc.body.appendChild(menu);
-			var buttons = entries.map(function (entry) {
-				var button = doc.createElement('button');
-				button.type = 'button';
-				button.dataset.danger = entry.danger ? '1' : '0';
-				var slot = iconSlot(doc, editor, entry.icon);
-				if (slot) button.appendChild(slot);
-				var label = doc.createElement('span');
-				label.textContent = entry.label;
-				label.style.cssText = 'white-space:nowrap';
-				button.appendChild(label);
-				// Keep the caret and the selection: a `mousedown` inside the menu
-				// must not blur the editable area before the click lands.
-				button.addEventListener('mousedown', function (event) {
-					event.preventDefault();
-					event.stopPropagation();
-				});
-				button.addEventListener('click', function (event) {
-					event.preventDefault();
-					event.stopPropagation();
-					close();
-					entry.run();
-				});
-				menu.appendChild(button);
-				return button;
-			});
-			styleMenu(menu, buttons);
-			menu.style.display = 'block';
-
-			var box = menu.getBoundingClientRect();
-			menu.style.left = Math.max(4, Math.min(x, (doc.defaultView || window).innerWidth - box.width - 4)) + 'px';
-			menu.style.top = Math.max(4, Math.min(y, (doc.defaultView || window).innerHeight - box.height - 4)) + 'px';
-		}
+		if (!root) return;
 
 		root.addEventListener('contextmenu', function (event) {
 			var entries = menuEntries(editor, event.target);
 			if (!entries) {
-				close();
+				closeMenu(editor);
 				return;
 			}
 			event.preventDefault();
@@ -508,20 +557,670 @@
 			var rect = event.target && event.target.getBoundingClientRect ? event.target.getBoundingClientRect() : {left: 0, top: 0};
 			var x = event.clientX || rect.left + 8;
 			var y = event.clientY || rect.top + 8;
-			open(x, y, entries);
+			openMenu(editor, x, y, entries);
 		}, true);
 
-		doc.addEventListener('mousedown', function (event) {
-			if (!menu || !menu.contains(event.target)) close();
-		}, true);
-		doc.addEventListener('scroll', close, true);
-		if (doc.defaultView) doc.defaultView.addEventListener('blur', close);
-		editor.on('remove', close);
+		editor.on('remove', function () {
+			closeMenu(editor);
+		});
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Insert line: ghost block in the flow (CKEditor's magicline)
+	 *
+	 * No HugeRTE option provides it. While the pointer aims at an empty band
+	 * between two blocks — or after the last one, which is the only way to add
+	 * a block below a trailing component — a placeholder is inserted **in the
+	 * flow**, pushing the next blocks down, so the preview is faithful.
+	 *
+	 * Clicking it inserts a block and puts the caret inside; the `chevron`
+	 * opens the same insertion menu as the component context menu (paragraph,
+	 * component, image, table, div), so the wanted block is inserted at the
+	 * aimed position instead of through the toolbar afterwards.
+	 *
+	 * The ghost is `contenteditable=false` and `data-mce-bogus`: it never
+	 * reaches `getContent()`.
+	 * ------------------------------------------------------------------ */
+
+	var INSERT_STYLE_ID = 'sy-insert-style';
+	var INSERT_GHOST_CLASS = 'sy-insert-ph';
+	var INSERT_SELECTOR = 'p,div,h1,h2,h3,h4,h5,h6,ul,ol,table,blockquote,figure,pre';
+	var INSERT_CONTAINERS = 'div,section,article,main,td,li,blockquote,figure,body';
+	var INSERT_MIN_GAP = 2;        // empty band (px) before offering an insertion
+	var INSERT_EDGE_TOLERANCE = 6; // accept a point a few px away from the band
+	var INSERT_EDGE_BAND = 28;     // band above the first / below the last block
+	var INSERT_HIDE_DELAY = 180;
+	// Phrasing parents: inserting a block there would break the structure.
+	var INSERT_PHRASING = /^(P|H[1-6]|A|SPAN|LI|TD|TH|DT|DD|FIGCAPTION|PRE|BUTTON|LABEL|SUMMARY)$/;
+	// Subtrees never used as a boundary.
+	var INSERT_BLOCKED = '[data-sycomponent],[data-sylock="html"],span.sytranslate';
+	// Component chrome: a child block there is not a boundary.
+	var INSERT_CHROME = '.accordion-header,.card-header,.card-footer,nav,thead,tbody,tfoot,tr,.tox';
+	// Opaque containers: no boundary between their children, nor at their end.
+	var INSERT_OPAQUE = '.accordion,.accordion-item,.card,.list-group,.carousel,.table-responsive,.modal,.offcanvas,.dropdown-menu,.nav';
+
+	var INSERT_CSS = '.sy-insert-ph{display:flex;align-items:center;gap:.5rem;box-sizing:border-box;'
+		+ 'margin:.4rem 0;padding:.25rem .6rem;border:2px dashed rgba(99,102,241,.55);border-radius:.5rem;'
+		+ 'background:repeating-linear-gradient(135deg,rgba(99,102,241,.07) 0 8px,rgba(99,102,241,.02) 8px 16px);'
+		+ 'cursor:pointer;user-select:none;box-shadow:0 0 0 3px rgba(99,102,241,.06)}'
+		+ '.sy-insert-ph:hover{border-color:rgba(79,70,229,.85);'
+		+ 'background:repeating-linear-gradient(135deg,rgba(99,102,241,.13) 0 8px,rgba(99,102,241,.04) 8px 16px)}'
+		+ '.sy-insert-ph-plus{flex:none;width:24px;height:24px;display:inline-flex;align-items:center;'
+		+ 'justify-content:center;border-radius:50%;background:#6366f1;color:#fff;'
+		+ 'font:700 15px/1 system-ui,sans-serif;box-shadow:0 1px 4px rgba(49,46,129,.28)}'
+		+ '.sy-insert-ph-label{font:700 .8rem/1 system-ui,sans-serif;color:#4338ca;'
+		+ 'background:rgba(255,255,255,.95);padding:.24rem .55rem;border-radius:999px;white-space:nowrap}'
+		+ '.sy-insert-ph-hint{font:.72rem/1 system-ui,sans-serif;color:#4f46e5;'
+		+ 'background:rgba(255,255,255,.85);padding:.22rem .5rem;border-radius:999px;'
+		+ 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+		+ '.sy-insert-ph-hint:empty{display:none}'
+		+ '.sy-insert-ph-more{flex:none;margin-left:auto;padding:3px 7px;cursor:pointer;'
+		+ 'border:1px solid rgba(99,102,241,.5);border-radius:.4rem;background:#fff;color:#4338ca;'
+		+ 'font:700 12px/1 system-ui,sans-serif}'
+		+ '.sy-insert-ph-more:hover{background:#eef2ff}'
+		+ '.sy-insert-frame{position:fixed;z-index:1599;display:none;pointer-events:none;'
+		+ 'border:1px dashed rgba(99,102,241,.4);border-radius:.4rem;box-shadow:0 0 0 3px rgba(99,102,241,.05)}';
+
+	function insertLineEnabled(editor) {
+		return settings(editor).insertLine === true;
+	}
+
+	/** Next sibling that is not a HugeRTE helper (`data-mce-bogus`). */
+	function nextRealNode(node) {
+		var next = node ? node.nextSibling : null;
+		while (next && next.nodeType === 1 && next.closest && next.closest('[data-mce-bogus]')) {
+			next = next.nextSibling;
+		}
+		return next;
+	}
+
+	/** `{parent, before}` of the insertion point right after `node`. */
+	function afterAnchor(node) {
+		return node ? {parent: node.parentNode, before: nextRealNode(node)} : null;
+	}
+
+	/** `{parent, before}` of the insertion point right before `node`. */
+	function beforeAnchor(node) {
+		return node ? {parent: node.parentNode, before: node} : null;
+	}
+
+	/**
+	 * Move the caret to `anchor` before touching the DOM.
+	 *
+	 * Selecting a locked block gives HugeRTE a *fake* selection (an offscreen
+	 * clone). Tearing that selection down after an insertion rewrites the
+	 * content and drops what was just added, so the caret moves first.
+	 */
+	function releaseFakeSelection(editor, anchor) {
+		if (!anchor || !anchor.parent) return;
+		if (!editor.selection || typeof editor.selection.setCursorLocation !== 'function') return;
+		var index = anchor.before ? Array.prototype.indexOf.call(anchor.parent.childNodes, anchor.before) : -1;
+		if (index < 0) index = anchor.parent.childNodes.length;
+		try {
+			editor.selection.setCursorLocation(anchor.parent, index);
+		} catch (error) {
+			// A non editable parent refuses the caret: the insertion still
+			// works, only the selection stays where it was.
+		}
+	}
+
+	/** Insert a fresh block at `anchor`, put the caret inside and return it. */
+	function insertBlockAt(editor, anchor, tag) {
+		if (!anchor || !anchor.parent || anchor.parent.isConnected === false) return null;
+		var doc = editor.getDoc();
+		var node = doc.createElement(/^p$|^h[1-6]$|^div$|^li$/.test(tag || '') ? tag : 'p');
+		node.appendChild(doc.createElement('br'));
+
+		releaseFakeSelection(editor, anchor);
+
+		// `anchor.before` may be the ghost or a HugeRTE helper: it can leave the
+		// DOM at any moment, so only trust a node that still has this parent.
+		var before = anchor.before;
+		while (before && before.nodeType === 1 && before.closest && before.closest('[data-mce-bogus]')) {
+			before = before.nextSibling;
+		}
+		if (before && before.parentNode !== anchor.parent) before = null;
+		var run = function () {
+			anchor.parent.insertBefore(node, before);
+		};
+		if (editor.undoManager && typeof editor.undoManager.transact === 'function') editor.undoManager.transact(run);
+		else run();
+
+		focusBlock(editor, node);
+		return node;
+	}
+
+	/** Put the caret inside `node`, without losing the editor focus. */
+	function focusBlock(editor, node) {
+		if (!node) return;
+		if (typeof editor.focus === 'function') editor.focus();
+		if (editor.selection && typeof editor.selection.select === 'function') editor.selection.select(node, true);
+		if (typeof editor.nodeChanged === 'function') editor.nodeChanged();
+		if (typeof editor.dispatch === 'function') editor.dispatch('change');
+		else if (typeof editor.fire === 'function') editor.fire('change');
+	}
+
+	function insertStyle(editor) {
+		var doc = editor.getDoc();
+		if (!doc || !doc.head || doc.getElementById(INSERT_STYLE_ID)) return;
+		var style = doc.createElement('style');
+		style.id = INSERT_STYLE_ID;
+		style.setAttribute('data-mce-bogus', 'all');
+		style.textContent = INSERT_CSS;
+		doc.head.appendChild(style);
+	}
+
+	/**
+	 * Entries of the insertion menu, bound to one insertion point.
+	 *
+	 * Each entry inserts at `anchor`, so the block lands where the pointer is,
+	 * not at the caret position of the moment.
+	 */
+	function insertEntries(editor, anchor) {
+		var entries = [{
+			label: 'Paragraphe',
+			icon: 'paragraph',
+			run: function () {
+				insertBlockAt(editor, anchor, 'p');
+			}
+		}];
+
+		var components = settings(editor).components || {};
+		if (components.enabled !== false && allowlist(editor).length > 0) {
+			entries.push({
+				label: 'Composant…',
+				icon: 'sycomponent',
+				run: function () {
+					openComponentDialog(editor, null, null, anchor);
+				}
+			});
+		}
+
+		entries.push({
+			label: 'Image…',
+			icon: 'image',
+			run: function () {
+				var node = insertBlockAt(editor, anchor, 'p');
+				if (node) editor.execCommand('mceImage');
+			}
+		});
+		entries.push({
+			label: 'Tableau…',
+			icon: 'table',
+			run: function () {
+				var node = insertBlockAt(editor, anchor, 'p');
+				if (node) editor.execCommand('mceInsertTable');
+			}
+		});
+		entries.push({
+			label: 'Div…',
+			icon: 'plus',
+			run: function () {
+				var node = insertBlockAt(editor, anchor, 'p');
+				if (node) openDivDialog(editor, node);
+			}
+		});
+		return entries;
+	}
+
+	/** Human readable name of a block, used by the ghost hint. */
+	function blockLabel(element) {
+		if (!element) return 'contenu';
+		if (element.getAttribute && element.getAttribute('data-sycomponent')) {
+			return 'composant « ' + element.getAttribute('data-sycomponent') + ' »';
+		}
+		if (element.getAttribute && element.getAttribute('data-sylock') === 'html') return 'bloc verrouillé';
+		var name = (element.tagName || 'div').toLowerCase();
+		if (name === 'p') return 'paragraphe';
+		if (/^h[1-6]$/.test(name)) return 'titre ' + name;
+		if (name === 'ul' || name === 'ol') return 'liste';
+		if (name === 'table') return 'tableau';
+		if (name === 'blockquote') return 'citation';
+		if (name === 'figure') return 'figure';
+		if (name === 'pre') return 'code';
+		return 'section';
+	}
+
+	function containerLabel(element, root) {
+		if (!element || element === root) return 'le contenu';
+		if (element.id) return '#' + element.id;
+		var cls = (element.getAttribute('class') || '').split(/\s+/).filter(Boolean)[0];
+		return cls ? '.' + cls : (element.tagName || 'div').toLowerCase();
+	}
+
+	/**
+	 * Attach the ghost block to one editor: gap detection, preview, insertion.
+	 *
+	 * @returns {{hide: Function, gaps: Function, gapAt: Function, placeholder: Element}}
+	 */
+	function installInsertLine(editor) {
+		var doc = editor.getDoc();
+		var root = editor.getBody();
+		if (!doc || !root) return null;
+		insertStyle(editor);
+
+		var frame = doc.createElement('div');
+		frame.className = 'sy-insert-frame';
+		frame.setAttribute('contenteditable', 'false');
+		frame.setAttribute('data-mce-bogus', 'all');
+		doc.body.appendChild(frame);
+
+		var ghost = doc.createElement('div');
+		ghost.className = INSERT_GHOST_CLASS;
+		ghost.setAttribute('contenteditable', 'false');
+		ghost.setAttribute('data-mce-bogus', 'all');
+		ghost.setAttribute('draggable', 'false');
+		ghost.innerHTML = '<span class="sy-insert-ph-plus" aria-hidden="true">+</span>'
+			+ '<span class="sy-insert-ph-label">Nouveau bloc</span>'
+			+ '<span class="sy-insert-ph-hint"></span>'
+			+ '<button type="button" class="sy-insert-ph-more" aria-label="Choisir le type de bloc">▾</button>';
+
+		var hint = ghost.querySelector('.sy-insert-ph-hint');
+		var more = ghost.querySelector('.sy-insert-ph-more');
+		var anchor = null;
+		var hideTimer = null;
+
+		function detach() {
+			if (!ghost.parentNode) return;
+			var run = function () {
+				ghost.parentNode.removeChild(ghost);
+			};
+			if (editor.undoManager && typeof editor.undoManager.ignore === 'function') editor.undoManager.ignore(run);
+			else run();
+		}
+
+		function hide() {
+			clearTimeout(hideTimer);
+			detach();
+			frame.style.display = 'none';
+			anchor = null;
+		}
+
+		function scheduleHide() {
+			clearTimeout(hideTimer);
+			hideTimer = setTimeout(hide, INSERT_HIDE_DELAY);
+		}
+
+		function cancelHide() {
+			clearTimeout(hideTimer);
+		}
+
+		function visible(element) {
+			var rect = element.getBoundingClientRect();
+			if (!rect.width && !rect.height) return false;
+			var style = doc.defaultView.getComputedStyle(element);
+			return style.display !== 'none' && style.visibility !== 'hidden';
+		}
+
+		function depthOf(element) {
+			var depth = 0;
+			while (element && element !== root) {
+				depth++;
+				element = element.parentElement;
+			}
+			return depth;
+		}
+
+		function isBlock(element) {
+			return element && element.nodeType === 1 && element !== ghost && element.matches
+				&& !(element.closest && element.closest('[data-mce-bogus]'))
+				&& element.matches(INSERT_SELECTOR) && visible(element);
+		}
+
+		function canInsertAround(element) {
+			var parent = element.parentElement;
+			if (!parent || parent === root) return true;
+			if (INSERT_PHRASING.test(parent.tagName)) return false;
+			if (parent.closest && parent.closest(INSERT_BLOCKED)) return false;
+			if (element.closest && element.closest(INSERT_CHROME)) return false;
+			return true;
+		}
+
+		function paddingOf(element, side) {
+			var style = doc.defaultView.getComputedStyle(element);
+			return parseFloat(style['padding' + side] || '0') || 0;
+		}
+
+		/** Empty bands where a block may be inserted, deepest first. */
+		function collectGaps() {
+			var containers = [root];
+			Array.prototype.forEach.call(root.querySelectorAll(INSERT_CONTAINERS), function (element) {
+				if (element !== ghost) containers.push(element);
+			});
+
+			var gaps = [];
+
+			containers.forEach(function (container) {
+				// Opaque when the container or its direct parent is: `.accordion-body`
+				// stays editable, `.accordion-item` does not.
+				if (container !== root && container.matches && (
+					container.matches(INSERT_OPAQUE)
+					|| (container.parentElement && container.parentElement.matches && container.parentElement.matches(INSERT_OPAQUE))
+				)) return;
+				var children = Array.prototype.filter.call(container.children, function (element) {
+					return isBlock(element);
+				});
+				if (!children.length) return;
+
+				var box = container.getBoundingClientRect();
+				var firstTop = children[0].getBoundingClientRect().top;
+				var lastBottom = children[children.length - 1].getBoundingClientRect().bottom;
+				// Edge band: offer an insertion zone above the first and below the last
+				// block even without a margin, otherwise a trailing component can never
+				// be followed by a new block.
+				var top = Math.max(box.top + paddingOf(container, 'Top'), firstTop - INSERT_EDGE_BAND);
+				var bottom = Math.min(
+					Math.max(box.bottom - paddingOf(container, 'Bottom'), lastBottom + INSERT_EDGE_BAND),
+					lastBottom + INSERT_EDGE_BAND * 2
+				);
+
+				children.forEach(function (child, index) {
+					var rect = child.getBoundingClientRect();
+					var prev = children[index - 1] || null;
+
+					if (!canInsertAround(child)) {
+						top = rect.bottom;
+						return;
+					}
+
+					if (rect.top - top >= INSERT_MIN_GAP) {
+						gaps.push({
+							top: top,
+							bottom: rect.top,
+							left: rect.left,
+							right: rect.right,
+							prev: prev && canInsertAround(prev) ? prev : null,
+							next: child,
+							depth: depthOf(child)
+						});
+					}
+					top = rect.bottom;
+				});
+
+				var last = children[children.length - 1];
+				if (canInsertAround(last) && bottom - top >= INSERT_MIN_GAP) {
+					gaps.push({
+						top: top,
+						bottom: bottom,
+						left: last.getBoundingClientRect().left,
+						right: last.getBoundingClientRect().right,
+						prev: last,
+						next: null,
+						depth: depthOf(last)
+					});
+				}
+			});
+
+			return gaps;
+		}
+
+		/**
+		 * Gap that appends at the end of the content (outermost `next === null`).
+		 *
+		 * A layout container such as a Bootstrap `.row > .col` exposes its own
+		 * end band inside the row: below the last block of the page the author
+		 * means "after everything", not "inside the last column".
+		 */
+		function endGap(gaps) {
+			var best = null;
+			gaps.forEach(function (gap) {
+				if (gap.next !== null) return;
+				if (!best || gap.depth < best.depth) best = gap;
+			});
+			return best;
+		}
+
+		function covers(gap, event) {
+			return event.clientX >= gap.left - 8 && event.clientX <= gap.right + 8
+				&& event.clientY >= gap.top - INSERT_EDGE_TOLERANCE
+				&& event.clientY <= gap.bottom + INSERT_EDGE_TOLERANCE;
+		}
+
+		function gapAt(event) {
+			var gaps = collectGaps();
+			// Below the last block the author means "after everything": the end
+			// band wins over the nested ones. The reference comes from the gap
+			// itself, not from `root.lastChild` — HugeRTE leaves markers such as
+			// `.mce-visual-caret` in the body.
+			var tail = endGap(gaps);
+			if (tail && tail.prev && covers(tail, event)
+				&& event.clientY >= tail.prev.getBoundingClientRect().bottom - 2) return tail;
+
+			var best = null;
+			gaps.forEach(function (gap) {
+				if (!covers(gap, event)) return;
+				if (!best) {
+					best = gap;
+					return;
+				}
+				// The most local (deepest) band wins, then the thinnest one.
+				if (gap.depth > best.depth) {
+					best = gap;
+					return;
+				}
+				if (gap.depth === best.depth && (gap.bottom - gap.top) < (best.bottom - best.top)) best = gap;
+			});
+			return best;
+		}
+
+		function paintFrame(container) {
+			if (!container) {
+				frame.style.display = 'none';
+				return;
+			}
+			var box = container.getBoundingClientRect();
+			frame.style.display = 'block';
+			frame.style.top = Math.round(box.top) + 'px';
+			frame.style.left = Math.round(box.left) + 'px';
+			frame.style.width = Math.round(box.width) + 'px';
+			frame.style.height = Math.round(box.height) + 'px';
+		}
+
+		function showPreview(gap) {
+			anchor = gap;
+			ghost.style.height = Math.max(34, Math.min(44, Math.round(Math.min(gap.bottom - gap.top, 44)))) + 'px';
+
+			var reference = gap.next || gap.prev;
+			var container = reference ? reference.parentElement : null;
+			var alreadyThere = ghost.parentNode && (
+				gap.next ? ghost.nextSibling === gap.next : ghost.previousSibling === gap.prev
+			);
+
+			if (!alreadyThere) {
+				var run = function () {
+					if (gap.next) gap.next.parentNode.insertBefore(ghost, gap.next);
+					else if (gap.prev) gap.prev.parentNode.insertBefore(ghost, gap.prev.nextSibling);
+				};
+				if (editor.undoManager && typeof editor.undoManager.ignore === 'function') editor.undoManager.ignore(run);
+				else run();
+			}
+
+			hint.textContent = (gap.next ? 'avant ' : 'après ') + blockLabel(reference)
+				+ ' · dans ' + containerLabel(container, root);
+			paintFrame(container);
+		}
+
+		function inGhost(event) {
+			if (!ghost.parentNode) return false;
+			var box = ghost.getBoundingClientRect();
+			return event.clientX >= box.left - 2 && event.clientX <= box.right + 2
+				&& event.clientY >= box.top - 2 && event.clientY <= box.bottom + 2;
+		}
+
+		/** Insertion point of the current gap. */
+		function currentAnchor() {
+			if (!anchor) return null;
+			if (anchor.next) return beforeAnchor(anchor.next);
+			return afterAnchor(anchor.prev);
+		}
+
+		function insertParagraph() {
+			var point = currentAnchor();
+			if (!point) return;
+			// Insert while the ghost is still attached: it may be the node the
+			// block is inserted before, and `hide()` removes it.
+			insertBlockAt(editor, point, 'p');
+			hide();
+		}
+
+		// The last insertion band lies **below** the editable element: listening
+		// on `root` only would never see it. The gap geometry keeps the ghost
+		// inside the text column, so a document listener is safe.
+		var lastMove = 0;
+
+		function onMove(event) {
+			cancelHide();
+			if (event.buttons) {
+				hide();
+				return;
+			}
+			if (editor.mode && typeof editor.mode.get === 'function' && editor.mode.get() !== 'design') {
+				hide();
+				return;
+			}
+			if (doc.querySelector('.tox-dialog')) {
+				hide();
+				return;
+			}
+			if (inGhost(event)) return;
+
+			var now = Date.now();
+			if (now - lastMove < 40) return;
+			lastMove = now;
+
+			var gap = gapAt(event);
+			if (!gap) {
+				scheduleHide();
+				return;
+			}
+			if (!anchor || anchor.next !== gap.next || anchor.prev !== gap.prev) showPreview(gap);
+		}
+
+		function onRootLeave(event) {
+			if (event.relatedTarget && ghost.contains(event.relatedTarget)) return;
+			scheduleHide();
+		}
+
+		function onScroll() {
+			if (!anchor) return;
+			var reference = anchor.next || anchor.prev;
+			if (reference && reference.parentElement) paintFrame(reference.parentElement);
+		}
+
+		function onMouseDown(event) {
+			if (!ghost.contains(event.target)) hide();
+		}
+
+		function onDocumentMouseUp(event) {
+			if (!ghost.contains(event.target)) hide();
+		}
+
+		doc.addEventListener('mousemove', onMove);
+		if (doc.documentElement) doc.documentElement.addEventListener('mouseleave', onRootLeave);
+		root.addEventListener('mousedown', onMouseDown, true);
+		doc.addEventListener('scroll', onScroll, true);
+		doc.addEventListener('mouseup', onDocumentMouseUp, true);
+		doc.addEventListener('dragstart', hide, true);
+		doc.addEventListener('drop', hide, true);
+		doc.addEventListener('dragend', hide, true);
+
+		ghost.addEventListener('mouseenter', cancelHide);
+		ghost.addEventListener('mouseleave', scheduleHide);
+		ghost.addEventListener('mousedown', function (event) {
+			// Never let the ghost take the caret: the click inserts the block.
+			event.preventDefault();
+			event.stopPropagation();
+		});
+		ghost.addEventListener('click', function (event) {
+			event.preventDefault();
+			event.stopPropagation();
+			if (more.contains(event.target)) {
+				var point = currentAnchor();
+				if (!point) return;
+				var box = more.getBoundingClientRect();
+				openMenu(editor, Math.round(box.left), Math.round(box.bottom + 4), insertEntries(editor, point));
+				return;
+			}
+			insertParagraph();
+		});
+
+		editor.on('remove', function () {
+			doc.removeEventListener('mousemove', onMove);
+			if (doc.documentElement) doc.documentElement.removeEventListener('mouseleave', onRootLeave);
+			root.removeEventListener('mousedown', onMouseDown, true);
+			doc.removeEventListener('scroll', onScroll, true);
+			doc.removeEventListener('mouseup', onDocumentMouseUp, true);
+			doc.removeEventListener('dragstart', hide, true);
+			doc.removeEventListener('drop', hide, true);
+			doc.removeEventListener('dragend', hide, true);
+			hide();
+			if (frame.parentNode) frame.parentNode.removeChild(frame);
+		});
+
+		var api = {
+			hide: hide,
+			gaps: collectGaps,
+			gapAt: gapAt,
+			placeholder: ghost,
+			insertAt: function (point) {
+				return insertBlockAt(editor, point, 'p');
+			},
+			entries: function (point) {
+				return insertEntries(editor, point);
+			}
+		};
+		editor.__syInsertLine = api;
+		return api;
+	}
+
+	/**
+	 * Enter on a selected component adds a block after it.
+	 *
+	 * A locked component cannot take the caret, so the usual "ArrowRight then
+	 * Enter" detour was the only way to continue below a trailing component.
+	 *
+	 * Bound to `keyup`: HugeRTE's own Enter handling runs on `keydown`, and a
+	 * block inserted from that same event is dropped when the key is released.
+	 * On `keyup` the editor is done with the key, and Enter on a locked block
+	 * is otherwise a no-op, so nothing else competes with the insertion.
+	 */
+	function installInsertKeys(editor) {
+		var root = editor.getBody();
+		if (!root) return;
+
+		root.addEventListener('keyup', function (event) {
+			var isEnter = event.key === 'Enter' || event.keyCode === 13;
+			if (!isEnter || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+			var node = editor.selection && typeof editor.selection.getNode === 'function' ? editor.selection.getNode() : null;
+			var component = componentAt(editor, node);
+			if (!component) return;
+			insertBlockAt(editor, afterAnchor(component), 'p');
+		});
 	}
 
 	/* ---------------------------------------------------------------------
 	 * Component button, context menu and double click
 	 * ------------------------------------------------------------------ */
+
+	/**
+	 * Resolve a component that may be HugeRTE's offscreen clone.
+	 *
+	 * Selecting a `contenteditable=false` block makes HugeRTE copy it into
+	 * `.mce-offscreen-selection` (`data-mce-bogus`); editing or inserting
+	 * relative to that copy has no visible effect. The original is the same
+	 * component, outside any bogus subtree.
+	 */
+	function realComponent(editor, element) {
+		if (!element) return null;
+		if (!(element.closest && element.closest('[data-mce-bogus]'))) return element;
+		var key = componentKey(element);
+		var found = null;
+		Array.prototype.forEach.call(editor.getBody().querySelectorAll('[data-sycomponent]'), function (node) {
+			if (found || (node.closest && node.closest('[data-mce-bogus]'))) return;
+			if (componentKey(node) === key) found = node;
+		});
+		return found;
+	}
 
 	/** The component that wraps `node`, if any. */
 	function componentAt(editor, node) {
@@ -529,8 +1228,8 @@
 		// A click lands on a text node or on a box of the rendered fragment.
 		if (node.nodeType !== 1) node = node.parentNode;
 		if (!node || node.nodeType !== 1) return null;
-		if (node.matches && node.matches('[data-sycomponent]')) return node;
-		return editor.dom.getParent(node, '[data-sycomponent]', editor.getBody());
+		if (node.matches && node.matches('[data-sycomponent]')) return realComponent(editor, node);
+		return realComponent(editor, editor.dom.getParent(node, '[data-sycomponent]', editor.getBody()));
 	}
 
 	function emit(editor, name, payload) {
@@ -881,7 +1580,18 @@
 		element.classList.add('mceNonEditable');
 	}
 
-	function insertComponent(editor, component, args) {
+	/**
+	 * Insert a component.
+	 *
+	 * @param {Object}  editor    HugeRTE editor.
+	 * @param {string}  component Component class.
+	 * @param {string}  args      JSON arguments (`'{}'` for none).
+	 * @param {Object}  [anchor]  `{parent, before}` insertion point; defaults to
+	 *                            the caret. The insertion menu passes the point
+	 *                            under the pointer, so the component lands where
+	 *                            the user aimed, even from a menu.
+	 */
+	function insertComponent(editor, component, args, anchor) {
 		var doc = editor.getDoc();
 		var element = doc.createElement('div');
 		element.setAttribute('data-sycomponent', component);
@@ -892,6 +1602,15 @@
 		slots[componentKey(element)] = slot;
 		element.textContent = slot;
 
+		if (anchor && anchor.parent && anchor.parent.isConnected !== false) {
+			// In-place insertion: keep the rendered DOM path, the component is
+			// masked by `refreshComponent()` right after.
+			releaseFakeSelection(editor, anchor);
+			anchor.parent.insertBefore(element, anchor.before || null);
+			refreshComponent(editor, element);
+			return element;
+		}
+
 		editor.insertContent(element.outerHTML);
 
 		// The component name contains backslashes, so it cannot go into a CSS
@@ -900,8 +1619,9 @@
 		for (var i = nodes.length - 1; i >= 0; i--) {
 			if (nodes[i].getAttribute('data-sycomponent') !== component) continue;
 			refreshComponent(editor, nodes[i]);
-			break;
+			return nodes[i];
 		}
+		return null;
 	}
 
 	/**
@@ -910,8 +1630,9 @@
 	 * @param {Object}      editor   HugeRTE editor.
 	 * @param {Element}     [editing] Component to edit, `null` to insert one.
 	 * @param {string}      [wanted]  Component preselected when inserting.
+	 * @param {Object}      [anchor]  `{parent, before}` insertion point.
 	 */
-	function openComponentDialog(editor, editing, wanted) {
+	function openComponentDialog(editor, editing, wanted, anchor) {
 		catalogue(editor).then(function (map) {
 			var list = allowlist(editor);
 			var start = editing
@@ -1025,7 +1746,7 @@
 							if (oldKey !== newKey) delete rendered[oldKey];
 							refreshComponent(editor, editing);
 						} else {
-							insertComponent(editor, component, args);
+							insertComponent(editor, component, args, anchor);
 						}
 						api.close();
 					}
@@ -1051,7 +1772,26 @@
 		});
 	}
 
-	function wrapInDiv(editor, classes) {
+	/**
+	 * Wrap the selection in a `<div>`, or replace `target` when the insertion
+	 * menu already reserved the block at the aimed position.
+	 */
+	function wrapInDiv(editor, classes, target) {
+		if (target && target.parentNode) {
+			var doc = editor.getDoc();
+			var wrapper = doc.createElement('div');
+			if (classes !== '') wrapper.className = classes;
+			wrapper.appendChild(doc.createElement('br'));
+			var replace = function () {
+				target.parentNode.insertBefore(wrapper, target);
+				target.parentNode.removeChild(target);
+			};
+			if (editor.undoManager && typeof editor.undoManager.transact === 'function') editor.undoManager.transact(replace);
+			else replace();
+			focusBlock(editor, wrapper);
+			return;
+		}
+
 		var inner = '';
 		if (editor.selection && typeof editor.selection.getContent === 'function') {
 			inner = editor.selection.getContent({format: 'html'}) || '';
@@ -1067,7 +1807,7 @@
 		else run();
 	}
 
-	function openDivDialog(editor) {
+	function openDivDialog(editor, target) {
 		editor.windowManager.open({
 			title: 'Insérer un bloc div',
 			size: 'normal',
@@ -1088,7 +1828,7 @@
 			],
 			initialData: {classes: ''},
 			onSubmit: function (api) {
-				wrapInDiv(editor, String(api.getData().classes || '').trim());
+				wrapInDiv(editor, String(api.getData().classes || '').trim(), target);
 				api.close();
 			}
 		});
@@ -1132,6 +1872,14 @@
 			if (!menuInstalled) {
 				menuInstalled = true;
 				installContextMenu(editor);
+				// The ghost block needs the body and the document of the
+				// editor: it cannot be attached from the plugin initializer.
+				if (insertLineEnabled(editor)) {
+					installInsertLine(editor);
+					// Enter on a locked component adds the block the author
+					// expects, in place of the ArrowRight + Enter detour.
+					installInsertKeys(editor);
+				}
 			}
 			mask();
 		});

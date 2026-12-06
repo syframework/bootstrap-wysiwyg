@@ -80,6 +80,7 @@
 		imageClass: '',
 		imageStripStyle: false,
 		blocksIndent: false,
+		insertLine: false,
 		alignClasses: [],
 		components: {
 			enabled: false,
@@ -959,6 +960,8 @@
 		if (Object.keys(options.translations).length > 0) return true;
 		if (Object.keys(context.componentSlots).length > 0) return true;
 		if (Object.keys(context.renderedComponents).length > 0) return true;
+		// The ghost insertion block lives in `syplugins` as well.
+		if (options.insertLine) return true;
 		return options.extraPlugins.some(function (name) {
 			return name === 'sycomponent' || name === 'sytranslate' || name === 'sywidget' || name === 'creatediv';
 		});
@@ -1035,6 +1038,8 @@
 			// neutral option name itself.
 			if (wantsSyPlugins(options, context)) {
 				config.sy = {
+					// Ghost block between blocks / after the last one.
+					insertLine: options.insertLine === true,
 					components: clone(options.components),
 					slots: clone(context.componentSlots),
 					rendered: clone(context.renderedComponents),

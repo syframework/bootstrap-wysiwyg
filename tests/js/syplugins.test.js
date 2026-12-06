@@ -727,3 +727,104 @@ describe('creatediv', () => {
 		expect(editor.getBody().innerHTML).toContain('<div class="a&quot;b<c">');
 	});
 });
+
+describe('insert line (ghost block)', () => {
+	const metadata = {
+		Contact: {
+			label: 'Formulaire de contact',
+			slot: '{CONTACT_FORM}',
+			parameters: [
+				{name: 'email', type: 'string', required: true},
+				{name: 'subject', type: 'string', required: false, hasDefault: true, default: 'Bonjour'},
+			],
+		},
+	};
+
+	const sy = {
+		insertLine: true,
+		components: {enabled: true, allowlist: ['Contact'], metadata, metadataUrl: null, renderUrl: '/editor/render'},
+	};
+
+	/** `fetch` serving the component render endpoint. */
+	function stubRender(html = '<form class="contact">rendu</form>') {
+		vi.stubGlobal('fetch', vi.fn(async () => ({ok: true, status: 200, json: async () => ({status: 'ok', html})})));
+	}
+
+	const trailing = '<p>page</p><div data-sycomponent="Contact" data-sycomponent-args="">{CONTACT_FORM}</div>';
+
+	it('inserts a paragraph after a selected component on Enter', async () => {
+		await boot({insertLine: true}, trailing);
+
+		const component = editor.getBody().querySelector('[data-sycomponent]');
+		editor.selection.node = component;
+		// `keyup` : HugeRTE traite déjà `keydown`, et un bloc inséré depuis cet
+		// événement est supprimé au relâchement de la touche.
+		component.dispatchEvent(new KeyboardEvent('keyup', {key: 'Enter', bubbles: true, cancelable: true}));
+
+		const nodes = Array.from(editor.getBody().children);
+		expect(nodes.indexOf(component)).toBe(1);
+		expect(nodes[2].tagName).toBe('P');
+		expect(nodes[2].innerHTML).toBe('<br>');
+	});
+
+	it('leaves Enter alone when the feature is off', async () => {
+		await boot({}, trailing);
+
+		const component = editor.getBody().querySelector('[data-sycomponent]');
+		editor.selection.node = component;
+		component.dispatchEvent(new KeyboardEvent('keyup', {key: 'Enter', bubbles: true, cancelable: true}));
+		expect(editor.getBody().querySelectorAll('p')).toHaveLength(1);
+	});
+
+	it('offers the insertion menu from the component context menu', async () => {
+		await boot(sy, trailing);
+
+		const component = editor.getBody().querySelector('[data-sycomponent]');
+		component.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 10, clientY: 10}));
+
+		const menu = document.querySelector('.sy-wysiwyg-menu');
+		expect(Array.from(menu.querySelectorAll('button')).map((button) => button.textContent))
+			.toEqual(['Insérer un bloc après', 'Modifier le composant', 'Supprimer le composant']);
+
+		menu.querySelector('button').click();
+
+		const insert = document.querySelector('.sy-wysiwyg-menu');
+		expect(Array.from(insert.querySelectorAll('button')).map((button) => button.textContent))
+			.toEqual(['Paragraphe', 'Composant…', 'Image…', 'Tableau…', 'Div…']);
+	});
+
+	it('inserts the aimed block at the end of the content', async () => {
+		await boot({insertLine: true}, trailing);
+
+		const component = editor.getBody().querySelector('[data-sycomponent]');
+		const node = editor.__syInsertLine.insertAt({parent: component.parentNode, before: component.nextSibling});
+
+		expect(node.tagName).toBe('P');
+		expect(editor.getBody().lastElementChild).toBe(node);
+	});
+
+	it('inserts a component at the aimed point, below the trailing block', async () => {
+		stubRender();
+		await boot(sy, trailing);
+
+		const component = editor.getBody().querySelector('[data-sycomponent]');
+		component.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 10, clientY: 10}));
+		document.querySelector('.sy-wysiwyg-menu button').click();
+		document.querySelectorAll('.sy-wysiwyg-menu button')[1].click();
+		await flush();
+
+		expect(editor.dialogs[0].title).toBe('Insérer un composant');
+		editor.dialogs[0].onSubmit({
+			getData: () => ({component: 'Contact', 'p:email': 'a@b.c', 'p:subject': '', 'p:compact': ''}),
+			close: vi.fn(),
+		});
+		await flush();
+
+		const nodes = Array.from(editor.getBody().querySelectorAll('[data-sycomponent]'));
+		expect(nodes).toHaveLength(2);
+		expect(nodes[1].getAttribute('contenteditable')).toBe('false');
+		expect(nodes[1].getAttribute('data-sycomponent-slot')).toBe('{CONTACT_FORM}');
+		expect(nodes[1].textContent).toBe('rendu');
+		expect(editor.getBody().lastElementChild).toBe(nodes[1]);
+	});
+});
