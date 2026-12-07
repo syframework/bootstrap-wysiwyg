@@ -516,7 +516,8 @@
 			if (insertLineEnabled(editor)) {
 				entries.push({label: 'Insérer un bloc après', icon: 'plus', run: function () {
 					var rect = component.getBoundingClientRect();
-					openMenu(editor, rect.right - 8, rect.bottom + 4, insertEntries(editor, afterAnchor(component)));
+					openMenu(editor, rect.right - 8, rect.bottom + 4,
+						insertEntries(editor, afterAnchor(component), {x: Math.round(rect.right - 8), y: Math.round(rect.bottom + 4)}));
 				}});
 			}
 			entries.push({label: 'Modifier le composant', icon: 'edit-block', run: function () {
@@ -733,7 +734,113 @@
 	 * Each entry inserts at `anchor`, so the block lands where the pointer is,
 	 * not at the caret position of the moment.
 	 */
-	function insertEntries(editor, anchor) {
+	/** Raw `templates` param: inline lists (engine) or a URL. */
+	function templatesParam(editor) {
+		if (editor.options && typeof editor.options.get === 'function') return editor.options.get('templates');
+		if (typeof editor.getParam === 'function') return editor.getParam('templates');
+		return null;
+	}
+
+	/** Flatten every accepted shape into `{title, description, content}`. */
+	function normalizeTemplates(data) {
+		var out = [];
+		function push(item) {
+			if (!item || typeof item !== 'object') return;
+			// A named list carries its own entries.
+			if (Object.prototype.toString.call(item.templates) === '[object Array]') {
+				item.templates.forEach(push);
+				return;
+			}
+			if (typeof item.title !== 'string' || item.title === '') return;
+			if (typeof item.content !== 'string' || item.content === '') return;
+			out.push({
+				title: item.title,
+				description: typeof item.description === 'string' ? item.description : '',
+				content: item.content
+			});
+		}
+		if (Object.prototype.toString.call(data) === '[object Array]') data.forEach(push);
+		else push(data);
+		return out;
+	}
+
+	/**
+	 * Snippets of this editor, loaded once.
+	 *
+	 * The engine hands HugeRTE an inline array (it read `templates-json`
+	 * itself). A consumer that sets `templates` to a URL keeps working: the
+	 * list is fetched on first use and cached on the editor settings.
+	 */
+	function loadTemplates(editor) {
+		// The cache lives on the editor, never on `sy`: the consumer owns that
+		// object and one engine instance must not leak into another.
+		if (editor.__syTemplates) return Promise.resolve(editor.__syTemplates);
+
+		var raw = templatesParam(editor);
+		if (typeof raw === 'string' && raw !== '') {
+			if (typeof fetch !== 'function') return Promise.resolve([]);
+			return fetch(raw, {credentials: 'same-origin'}).then(function (response) {
+				return response.ok ? response.json() : null;
+			}).then(function (data) {
+				editor.__syTemplates = normalizeTemplates(data);
+				return editor.__syTemplates;
+			}).catch(function () {
+				editor.__syTemplates = [];
+				return [];
+			});
+		}
+
+		editor.__syTemplates = normalizeTemplates(raw);
+		return Promise.resolve(editor.__syTemplates);
+	}
+
+	/** Insert raw template HTML at `anchor` (one undo step). */
+	function insertHtmlAt(editor, anchor, html) {
+		if (!anchor || !anchor.parent || !html) return null;
+		var doc = editor.getDoc();
+		releaseFakeSelection(editor, anchor);
+		var holder = doc.createElement('div');
+		holder.innerHTML = html;
+		var before = beforeOf(anchor.parent, anchor.before);
+		var inserted = [];
+		var run = function () {
+			while (holder.firstChild) inserted.push(anchor.parent.insertBefore(holder.firstChild, before));
+		};
+		if (editor.undoManager && typeof editor.undoManager.transact === 'function') editor.undoManager.transact(run);
+		else run();
+
+		var last = inserted.length ? inserted[inserted.length - 1] : null;
+		if (last && last.nodeType === 1 && editor.selection && typeof editor.selection.select === 'function') {
+			try {
+				editor.selection.select(last, true);
+			} catch (error) {
+				// Non editable node: the insertion stands, only the caret stays.
+			}
+		}
+		// A snippet may carry a component or a lock: run the same masking pass
+		// as `SetContent`, without touching the content itself.
+		if (typeof editor.__syMask === 'function') editor.__syMask();
+		if (typeof editor.nodeChanged === 'function') editor.nodeChanged();
+		dispatchChange(editor);
+		return inserted;
+	}
+
+	/** Tell the engine (autosave, dirty flag) that the content changed. */
+	function dispatchChange(editor) {
+		if (typeof editor.dispatch === 'function') editor.dispatch('change');
+		else if (typeof editor.fire === 'function') editor.fire('change');
+	}
+
+	function insertEntries(editor, anchor, origin) {
+		function menuAt() {
+			if (origin) return origin;
+			var node = anchor && anchor.before
+				? anchor.before
+				: (anchor && anchor.parent ? anchor.parent.lastChild : null);
+			var rect = node && node.getBoundingClientRect ? node.getBoundingClientRect() : null;
+			return rect ? {x: Math.round(rect.left), y: Math.round(rect.bottom + 4)} : {x: 12, y: 12};
+		}
+
 		var entries = [{
 			label: 'Paragraphe',
 			icon: 'paragraph',
@@ -769,6 +876,34 @@
 				if (node) editor.execCommand('mceInsertTable');
 			}
 		});
+		var rawTemplates = templatesParam(editor);
+		var hasTemplates = (typeof rawTemplates === 'string' && rawTemplates !== '')
+			|| (Object.prototype.toString.call(rawTemplates) === '[object Array]' && rawTemplates.length > 0);
+		if (hasTemplates) {
+			entries.push({
+				label: 'Modèle…',
+				icon: 'template',
+				run: function () {
+					var at = menuAt();
+					loadTemplates(editor).then(function (list) {
+						if (list.length === 0) {
+							report(editor, 'Aucun modèle disponible');
+							return;
+						}
+						// A second menu lists the snippets: one click inserts.
+						openMenu(editor, at.x, at.y, list.map(function (item) {
+							return {
+								label: item.title,
+								icon: 'template',
+								run: function () {
+									insertHtmlAt(editor, anchor, item.content);
+								}
+							};
+						}));
+					});
+				}
+			});
+		}
 		entries.push({
 			label: 'Div…',
 			icon: 'plus',
@@ -991,7 +1126,8 @@
 			var box = button.getBoundingClientRect();
 			var anchor = side === 'top' ? beforeAnchor(block) : afterAnchor(block);
 			hide();
-			openMenu(editor, Math.round(box.right + 6), Math.round(box.top), insertEntries(editor, anchor));
+			openMenu(editor, Math.round(box.right + 6), Math.round(box.top),
+				insertEntries(editor, anchor, {x: Math.round(box.right + 6), y: Math.round(box.top)}));
 		}
 
 		[[before, 'top'], [after, 'bottom']].forEach(function (pair) {
@@ -1779,6 +1915,9 @@
 		}
 
 		editor.on('SetContent', mask);
+		// Reused by the snippet insertion: a template can bring a component or
+		// a `data-sylock` block.
+		editor.__syMask = mask;
 		// The body and the document only exist once the editor is initialized:
 		// the context menu cannot be installed from the plugin initializer.
 		var menuInstalled = false;

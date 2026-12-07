@@ -16,7 +16,7 @@ let hugerte;
 let editor;
 
 /** Boot the plugin against a fresh stub and mount one editor. */
-function boot(sy = {}, html = '<p>page</p>', stubOptions = {}) {
+function boot(sy = {}, html = '<p>page</p>', stubOptions = {}, initOptions = {}) {
 	hugerte = installHugerte(stubOptions);
 	window.eval(sypluginsSource);
 
@@ -25,7 +25,7 @@ function boot(sy = {}, html = '<p>page</p>', stubOptions = {}) {
 	element.innerHTML = html;
 	document.body.appendChild(element);
 
-	return hugerte.init({target: element, inline: true, sy}).then((editors) => {
+	return hugerte.init({target: element, inline: true, sy, ...initOptions}).then((editors) => {
 		editor = editors[0];
 		return editor;
 	});
@@ -960,6 +960,51 @@ describe('insert line (selection frame)', () => {
 
 		body.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true}));
 		expect(editor.__syInsertLine.block()).toBe(paragraph);
+	});
+
+	it('lists the snippets under « Modèle… » and inserts the chosen one', async () => {
+		await boot(sy, trailing, {}, {
+			templates: [{title: 'Encart', description: 'Bloc', content: '<div class="alert alert-info">Encart</div>'}],
+		});
+
+		select(editor.getBody().querySelector('p'));
+		editor.__syInsertLine.after.click();
+
+		expect(menuLabels()).toEqual(['Paragraphe', 'Composant…', 'Image…', 'Tableau…', 'Modèle…', 'Div…']);
+
+		// The entry opens a second menu with the snippets of the list.
+		document.querySelectorAll('.sy-wysiwyg-menu button')[4].click();
+		await flush();
+
+		expect(menuLabels()).toEqual(['Encart']);
+		document.querySelectorAll('.sy-wysiwyg-menu button')[0].click();
+
+		const nodes = blocks();
+		expect(nodes[1].className).toBe('alert alert-info');
+		expect(nodes[1].textContent).toBe('Encart');
+		expect(nodes[2].getAttribute('data-sycomponent')).toBe('Contact');
+	});
+
+	it('flattens named template lists', async () => {
+		await boot(sy, trailing, {}, {
+			templates: [{name: 'article', templates: [{title: 'Deux colonnes', content: '<div class="row"></div>'}]}],
+		});
+
+		select(editor.getBody().querySelector('p'));
+		editor.__syInsertLine.after.click();
+		document.querySelectorAll('.sy-wysiwyg-menu button')[4].click();
+		await flush();
+
+		expect(menuLabels()).toEqual(['Deux colonnes']);
+	});
+
+	it('hides « Modèle… » when no template is configured', async () => {
+		await boot(sy, trailing);
+
+		select(editor.getBody().querySelector('p'));
+		editor.__syInsertLine.after.click();
+
+		expect(menuLabels()).not.toContain('Modèle…');
 	});
 
 	it('inserts a component at the aimed point, below the trailing block', async () => {

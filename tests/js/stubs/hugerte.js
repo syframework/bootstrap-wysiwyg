@@ -39,6 +39,7 @@ export function installHugerte(options = {}) {
 			dirty: false,
 			removed: false,
 			dialogs: [],
+			commands: [],
 			notifications: [],
 			buttons: {},
 			icons: {},
@@ -53,6 +54,11 @@ export function installHugerte(options = {}) {
 				getContent() {
 					return editor.selection.content;
 				},
+			},
+
+			execCommand(name, ui, value) {
+				editor.commands.push({name, ui, value});
+				return true;
 			},
 
 			dispatch(name, args) {
