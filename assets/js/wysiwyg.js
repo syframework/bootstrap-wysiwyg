@@ -79,6 +79,7 @@
 		removePlugins: [],
 		imageClass: '',
 		imageStripStyle: false,
+		imageClasses: [],
 		blocksIndent: false,
 		insertLine: false,
 		toolbarMode: null,
@@ -1138,6 +1139,19 @@
 					}
 				});
 				if (Object.keys(formats).length > 0) config.formats = formats;
+			}
+
+			// Image dialog: the consumer lists the *extra* classes, the driver
+			// prefixes the mandatory `image-class` to each value. HugeRTE
+			// replaces the whole `class` attribute with the chosen value, so
+			// the base class has to be part of every entry: the dropdown then
+			// reflects the image as saved, and no entry can drop `img-fluid`.
+			if (config.image_class_list === undefined && options.imageClasses.length > 0) {
+				var base = String(options.imageClass || '').split(/\s+/).filter(Boolean);
+				config.image_class_list = options.imageClasses.map(function (entry) {
+					var extra = String(entry.class || '').split(/\s+/).filter(Boolean);
+					return {title: entry.title, value: base.concat(extra).join(' ')};
+				});
 			}
 
 			// Toolbar overflow: `sliding` (HugeRTE's default) hides the excess

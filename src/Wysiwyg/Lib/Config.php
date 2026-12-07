@@ -110,6 +110,9 @@ class Config {
 			// touch `dataProcessor` from their `wysiwyg:ready` handler.
 			'imageClass'      => self::string($raw, 'image-class', ''),
 			'imageStripStyle' => self::bool($raw, 'image-strip-style', false),
+			// Extra classes offered in the image dialog, on top of
+			// `image-class` (always applied): `[{title, class}]`.
+			'imageClasses'    => self::imageClasses($raw),
 			'blocksIndent'    => self::bool($raw, 'blocks-indent', false),
 			// Insertion affordances: the selected block is framed and gets a
 			// "+" on each edge, plus one level up (ex-CKEditor magicline, ex
@@ -135,6 +138,36 @@ class Config {
 			'autosave'        => self::autosave($raw),
 			'assets'          => $assets,
 		]);
+	}
+
+	/**
+	 * `image-classes`: extra classes offered in the image dialog.
+	 *
+	 * Shape: `[['title' => 'Arrondie', 'class' => 'rounded'], ...]`. The
+	 * mandatory `image-class` is prefixed to every value by the driver, so
+	 * the dialog can only ever produce classes that carry the base one.
+	 *
+	 * @param array $raw
+	 * @return array<int, array{title: string, class: string}>
+	 */
+	private static function imageClasses(array $raw) {
+		$entries = $raw['image-classes'] ?? [];
+		if ($entries === [] || $entries === null) return [];
+		if (!is_array($entries) || array_is_list($entries) === false) {
+			throw new InvalidArgumentException('image-classes must be a list of {title, class} entries');
+		}
+		$out = [];
+		foreach ($entries as $entry) {
+			if (!is_array($entry) || !isset($entry['title']) || !is_string($entry['title']) || trim($entry['title']) === '') {
+				throw new InvalidArgumentException('image-classes: every entry needs a non empty "title"');
+			}
+			$class = $entry['class'] ?? '';
+			if (!is_string($class)) {
+				throw new InvalidArgumentException('image-classes: "class" must be a string');
+			}
+			$out[] = ['title' => trim($entry['title']), 'class' => trim($class)];
+		}
+		return $out;
 	}
 
 	/**

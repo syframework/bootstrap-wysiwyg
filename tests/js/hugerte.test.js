@@ -248,6 +248,37 @@ describe('sy plugins (Lot 3)', () => {
 		expect(init.toolbar).toBe('bold | link');
 	});
 
+	it('builds the image class list on top of the mandatory class', async () => {
+		const {instance} = start({
+			imageClass: 'img-fluid',
+			imageClasses: [
+				{title: 'Pleine largeur', class: ''},
+				{title: 'Arrondie', class: 'rounded'},
+				{title: 'Arrondie et ombre', class: 'rounded shadow'},
+			],
+		});
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.image_class_list).toEqual([
+			{title: 'Pleine largeur', value: 'img-fluid'},
+			{title: 'Arrondie', value: 'img-fluid rounded'},
+			{title: 'Arrondie et ombre', value: 'img-fluid rounded shadow'},
+		]);
+	});
+
+	it('never overrides an explicit image_class_list', async () => {
+		const {instance} = start({
+			imageClass: 'img-fluid',
+			imageClasses: [{title: 'Arrondie', class: 'rounded'}],
+			config: {image_class_list: [{title: 'Perso', value: 'perso'}]},
+		});
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.image_class_list).toEqual([{title: 'Perso', value: 'perso'}]);
+	});
+
 	it('caps the in-content overlays below the consumer chrome', async () => {
 		document.head.querySelectorAll('#sy-wysiwyg-chrome').forEach((el) => el.remove());
 		const {instance} = start();

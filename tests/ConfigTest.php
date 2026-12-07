@@ -88,6 +88,31 @@ class ConfigTest extends TestCase {
 		$this->assertFalse($config['blocksIndent']);
 	}
 
+	/** `image-classes`: extra classes offered in the image dialog. */
+	public function testImageClassesOption() {
+		$this->assertSame([], Config::resolve($this->options([]))->toArray()['imageClasses']);
+
+		$config = Config::resolve($this->options([
+			'image-class'   => 'img-fluid',
+			'image-classes' => [
+				['title' => 'Arrondie', 'class' => 'rounded'],
+				['title' => 'Pleine largeur'],
+			],
+		]))->toArray();
+
+		$this->assertSame('img-fluid', $config['imageClass']);
+		$this->assertSame([
+			['title' => 'Arrondie', 'class' => 'rounded'],
+			['title' => 'Pleine largeur', 'class' => ''],
+		], $config['imageClasses']);
+	}
+
+	public function testImageClassesRejectsAnEntryWithoutTitle() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('image-classes');
+		Config::resolve($this->options(['image-classes' => [['class' => 'rounded']]]));
+	}
+
 	/** `toolbar-mode`: HugeRTE `toolbar_mode`, null when the consumer is silent. */
 	public function testToolbarModeOption() {
 		$this->assertNull(Config::resolve($this->options([]))->toArray()['toolbarMode']);
