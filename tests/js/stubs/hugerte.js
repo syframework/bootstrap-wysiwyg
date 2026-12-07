@@ -127,6 +127,11 @@ export function installHugerte(options = {}) {
 				return this;
 			},
 
+			off(name, handler) {
+				handlers[name] = (handlers[name] || []).filter((registered) => registered !== handler);
+				return this;
+			},
+
 			hasEventListeners(name) {
 				return !!handlers[name] && handlers[name].length > 0;
 			},

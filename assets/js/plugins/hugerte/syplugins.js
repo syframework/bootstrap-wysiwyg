@@ -593,13 +593,17 @@
 	var INSERT_LINE_CLASS = 'sy-insert-line';
 	var INSERT_ADD_CLASS = 'sy-insert-add';
 	var INSERT_UP_CLASS = 'sy-insert-up';
+	var INSERT_HOVER_CLASS = 'sy-insert-hover';
 	var INSERT_ADD_SIZE = 24;    // px, the round "+" diameter
 	var INSERT_UP_SIZE = 18;     // px, the "one level up" button diameter
 	var INSERT_SELECTOR = 'p,div,section,article,aside,header,footer,h1,h2,h3,h4,h5,h6,ul,ol,table,blockquote,figure,pre';
 	// A parent that cannot hold block children: climbing further is required.
 	var INSERT_PHRASING = /^(P|H[1-6]|A|SPAN|LI|TD|TH|DT|DD|FIGCAPTION|PRE|BUTTON|LABEL|SUMMARY|STRONG|EM|B|I|U|S|CODE|SMALL|SUB|SUP)$/;
 
-	var INSERT_CSS = '.sy-insert-frame{position:fixed;z-index:990;display:none;pointer-events:none;'
+	var INSERT_CSS = '.sy-insert-hover{position:fixed;z-index:989;display:none;pointer-events:none;'
+		+ 'border:1px dashed rgba(17,24,39,.34);border-radius:.3rem}'
+		+ '.sy-insert-hover[data-visible="1"]{display:block}'
+		+ '.sy-insert-frame{position:fixed;z-index:990;display:none;pointer-events:none;'
 		+ 'border-radius:.3rem;box-shadow:0 0 0 1px rgba(17,24,39,.28)}'
 		+ '.sy-insert-frame[data-visible="1"]{display:block}'
 		+ '.sy-insert-line{position:fixed;z-index:991;display:none;height:2px;border-radius:1px;'
@@ -875,6 +879,58 @@
 		return inserted;
 	}
 
+	/**
+	 * Remove `node` as one undo step and park the caret where it stood.
+	 *
+	 * Used to drop the host paragraph a dialog did not fill (the author
+	 * cancelled): HugeRTE leaves the paragraph alone otherwise.
+	 */
+	function removeBlock(editor, node) {
+		if (!node || !node.parentNode) return;
+		var parent = node.parentNode;
+		var index = Array.prototype.indexOf.call(parent.childNodes, node);
+		var run = function () {
+			if (node.parentNode) node.parentNode.removeChild(node);
+		};
+		if (editor.undoManager && typeof editor.undoManager.transact === 'function') editor.undoManager.transact(run);
+		else run();
+		if (editor.selection && typeof editor.selection.setCursorLocation === 'function') {
+			try {
+				editor.selection.setCursorLocation(parent, Math.max(0, Math.min(index, parent.childNodes.length)));
+			} catch (error) {
+				// A read-only body: the removal stands, the caret stays.
+			}
+		}
+		if (typeof editor.nodeChanged === 'function') editor.nodeChanged();
+		dispatchChange(editor);
+	}
+
+	/**
+	 * Insert a host paragraph, then run a command that opens a dialog.
+	 *
+	 * The paragraph is where the dialog writes (an image, a table, a div):
+	 * without it the native command has no caret to insert into. HugeRTE
+	 * fires `CloseWindow` when the dialog closes; if the content did not move
+	 * in the meantime, the author cancelled and the paragraph is dropped
+	 * again, so cancelling really changes nothing.
+	 */
+	function insertWithDialog(editor, anchor, run) {
+		var node = insertBlockAt(editor, anchor, 'p');
+		if (!node) return null;
+		var reference = editor.getContent();
+		var settled = false;
+		var settle = function () {
+			if (typeof editor.off === 'function') editor.off('CloseWindow', settle);
+			if (settled) return;
+			settled = true;
+			if (editor.getContent() !== reference) return;
+			removeBlock(editor, node);
+		};
+		editor.on('CloseWindow', settle);
+		run(node);
+		return node;
+	}
+
 	/** Tell the engine (autosave, dirty flag) that the content changed. */
 	function dispatchChange(editor) {
 		if (typeof editor.dispatch === 'function') editor.dispatch('change');
@@ -1059,16 +1115,20 @@
 			label: 'Image…',
 			icon: 'image',
 			run: function () {
-				var node = insertBlockAt(editor, anchor, 'p');
-				if (node) editor.execCommand('mceImage');
+				insertWithDialog(editor, anchor, function () {
+					editor.execCommand('mceImage');
+				});
 			}
 		});
 		entries.push({
 			label: 'Tableau…',
 			icon: 'table',
 			run: function () {
-				var node = insertBlockAt(editor, anchor, 'p');
-				if (node) editor.execCommand('mceInsertTable');
+				insertWithDialog(editor, anchor, function () {
+					// `mceInsertTable` inserts a table from its arguments;
+					// the dialog is `mceInsertTableDialog`.
+					editor.execCommand('mceInsertTableDialog');
+				});
 			}
 		});
 		var rawTemplates = templatesParam(editor);
@@ -1103,8 +1163,9 @@
 			label: 'Div…',
 			icon: 'plus',
 			run: function () {
-				var node = insertBlockAt(editor, anchor, 'p');
-				if (node) openDivDialog(editor, node);
+				insertWithDialog(editor, anchor, function (node) {
+					openDivDialog(editor, node);
+				});
 			}
 		});
 		return entries;
@@ -1142,6 +1203,7 @@
 
 		// Every affordance lives in the page, not in the editable body: none of
 		// them belongs to the content, the selection or the undo stack.
+		var hover = overlay('div', INSERT_HOVER_CLASS);
 		var frame = overlay('div', INSERT_FRAME_CLASS);
 		var line = overlay('div', INSERT_LINE_CLASS);
 		var before = addButton('Insérer un bloc avant');
@@ -1167,11 +1229,37 @@
 			deepest = null;
 			raised = null;
 			current = null;
+			show(hover, false);
 			show(frame, false);
 			show(before, false);
 			show(after, false);
 			show(up, false);
 			hideLine();
+		}
+
+		/**
+		 * Dashed ring on the block the pointer is over: it announces what a
+		 * click would frame, and where a "+" would insert.
+		 *
+		 * Drawn as a `position: fixed` overlay around the block box, so no
+		 * class or attribute ever lands in the content (nothing to strip on
+		 * save, nothing in the undo stack).
+		 */
+		function hoverBlock(block) {
+			if (!block || block === current || !block.getBoundingClientRect || doc.querySelector('.tox-dialog')) {
+				show(hover, false);
+				return;
+			}
+			var rect = block.getBoundingClientRect();
+			hover.style.top = Math.round(rect.top) + 'px';
+			hover.style.left = Math.round(rect.left) + 'px';
+			hover.style.width = Math.round(rect.width) + 'px';
+			hover.style.height = Math.round(rect.height) + 'px';
+			show(hover, true);
+		}
+
+		function hideHover() {
+			show(hover, false);
 		}
 
 		/** Deepest block around `node` (module helper, see `blockOf`). */
@@ -1341,7 +1429,35 @@
 		}
 
 		function onScroll() {
+			hideHover();
 			if (current) place(current);
+		}
+
+		var hovered = null;
+		var hoverFrame = 0;
+
+		/** One measurement per animation frame, whatever the pointer rate. */
+		function onMouseMove(event) {
+			hovered = event.target;
+			if (hoverFrame) return;
+			var view = doc.defaultView || window;
+			var schedule = typeof view.requestAnimationFrame === 'function'
+				? function (cb) { return view.requestAnimationFrame(cb); }
+				: function (cb) { return setTimeout(cb, 16); };
+			hoverFrame = schedule(function () {
+				hoverFrame = 0;
+				var node = hovered;
+				hovered = null;
+				if (!node) {
+					hideHover();
+					return;
+				}
+				hoverBlock(blockOf(editor, node));
+			});
+		}
+
+		function onMouseLeave() {
+			hideHover();
 		}
 
 		/** A click outside both the content and the affordances drops the frame. */
@@ -1359,14 +1475,18 @@
 		doc.addEventListener('keydown', onKeyDown, true);
 		doc.addEventListener('mousedown', onDocMouseDown, true);
 		doc.addEventListener('scroll', onScroll, true);
+		root.addEventListener('mousemove', onMouseMove);
+		root.addEventListener('mouseleave', onMouseLeave);
 		doc.defaultView && doc.defaultView.addEventListener('resize', onScroll);
 
 		editor.on('remove', function () {
 			doc.removeEventListener('keydown', onKeyDown, true);
 			doc.removeEventListener('mousedown', onDocMouseDown, true);
 			doc.removeEventListener('scroll', onScroll, true);
+			root.removeEventListener('mousemove', onMouseMove);
+			root.removeEventListener('mouseleave', onMouseLeave);
 			if (doc.defaultView) doc.defaultView.removeEventListener('resize', onScroll);
-			[frame, line, before, after, up].forEach(function (element) {
+			[hover, frame, line, before, after, up].forEach(function (element) {
 				if (element.parentNode) element.parentNode.removeChild(element);
 			});
 		});
@@ -1377,6 +1497,7 @@
 			raise: raise,
 			lower: lower,
 			frame: frame,
+			hover: hover,
 			line: line,
 			before: before,
 			after: after,

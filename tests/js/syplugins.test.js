@@ -1063,6 +1063,61 @@ describe('insert line (selection frame)', () => {
 		expect(nodes.map((node) => node.tagName)).toEqual(['P', 'DIV', 'DIV']);
 	});
 
+	it('drops the host paragraph when the image dialog is cancelled', async () => {
+		await boot(sy, trailing, {}, {});
+		select(editor.getBody().querySelector('p'));
+		const before = blocks().length;
+
+		editor.__syInsertLine.after.click();
+		document.querySelectorAll('.sy-wysiwyg-menu button')[2].click();
+
+		// The paragraph exists while the dialog is open, waiting for the image.
+		expect(blocks().length).toBe(before + 1);
+		expect(editor.commands.map((command) => command.name)).toContain('mceImage');
+
+		// Cancelling closes the dialog without touching the content.
+		editor.fire('CloseWindow', {dialog: {}});
+		expect(blocks().length).toBe(before);
+	});
+
+	it('keeps the host paragraph when the dialog inserted something', async () => {
+		await boot(sy, trailing, {}, {});
+		select(editor.getBody().querySelector('p'));
+		const before = blocks().length;
+
+		editor.__syInsertLine.after.click();
+		document.querySelectorAll('.sy-wysiwyg-menu button')[2].click();
+		const host = blocks()[1];
+		host.innerHTML = '<img src="/x.png">';
+
+		editor.fire('CloseWindow', {dialog: {}});
+		expect(blocks().length).toBe(before + 1);
+	});
+
+	it('opens the table dialog from the insertion menu', async () => {
+		await boot(sy, trailing, {}, {});
+		select(editor.getBody().querySelector('p'));
+
+		editor.__syInsertLine.after.click();
+		document.querySelectorAll('.sy-wysiwyg-menu button')[3].click();
+
+		expect(editor.commands.map((command) => command.name)).toEqual(['mceInsertTableDialog']);
+	});
+
+	it('frames the block under the pointer on hover', async () => {
+		await boot(sy, trailing, {}, {});
+		const paragraph = editor.getBody().querySelector('p');
+
+		paragraph.dispatchEvent(new MouseEvent('mousemove', {bubbles: true}));
+		await new Promise((resolve) => setTimeout(resolve, 40));
+
+		expect(editor.__syInsertLine.hover.getAttribute('data-visible')).toBe('1');
+		expect(editor.__syInsertLine.hover.style.width).not.toBe('');
+
+		editor.getBody().dispatchEvent(new MouseEvent('mouseleave', {bubbles: true}));
+		expect(editor.__syInsertLine.hover.getAttribute('data-visible')).toBe('0');
+	});
+
 	it('inserts a component at the aimed point, below the trailing block', async () => {
 		stubRender();
 		await boot(sy, trailing);
