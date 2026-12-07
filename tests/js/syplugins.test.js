@@ -728,7 +728,7 @@ describe('creatediv', () => {
 	});
 });
 
-describe('insert line (selection frame + end bar)', () => {
+describe('insert line (selection frame)', () => {
 	const metadata = {
 		Contact: {
 			label: 'Formulaire de contact',
@@ -881,37 +881,12 @@ describe('insert line (selection frame + end bar)', () => {
 		expect(api.before.getAttribute('data-visible')).toBe('0');
 	});
 
-	it('the end bar is the last node, out of the content, and adds a block', async () => {
-		await boot(sy, trailing);
-
-		const bar = editor.__syInsertLine.endBar;
-		expect(editor.getBody().lastElementChild).toBe(bar);
-		expect(bar.getAttribute('data-mce-bogus')).toBe('all');
-		expect(bar.textContent).toBe('Ajouter un bloc');
-
-		bar.click();
-		expect(menuLabels()).toEqual(['Paragraphe', 'Composant…', 'Image…', 'Tableau…', 'Div…']);
-		document.querySelectorAll('.sy-wysiwyg-menu button')[0].click();
-
-		const nodes = blocks();
-		expect(nodes[nodes.length - 1].tagName).toBe('P');
-		expect(editor.getBody().lastElementChild).toBe(bar);
-	});
-
-	it('brings the end bar back after a new content is set', async () => {
-		await boot(sy, trailing);
-
-		load('<p>autre</p>');
-
-		expect(editor.getBody().lastElementChild).toBe(editor.__syInsertLine.endBar);
-	});
-
 	it('offers no affordance when the feature is off', async () => {
 		await boot({}, trailing);
 
 		expect(editor.__syInsertLine).toBeUndefined();
-		expect(document.querySelector('.sy-insert-gutter')).toBeNull();
-		expect(document.querySelector('.sy-insert-end')).toBeNull();
+		expect(document.querySelector('.sy-insert-frame')).toBeNull();
+		expect(document.querySelector('.sy-insert-add')).toBeNull();
 	});
 
 	it('offers the insertion menu from the component context menu', async () => {
@@ -926,11 +901,73 @@ describe('insert line (selection frame + end bar)', () => {
 		expect(menuLabels()).toEqual(['Paragraphe', 'Composant…', 'Image…', 'Tableau…', 'Div…']);
 	});
 
+	it('targets the inner block, so a column can receive a block', async () => {
+		const row = '<div class="row"><div class="col"><p>gauche</p></div><div class="col"><p>droite</p></div></div>';
+		await boot(sy, row);
+
+		const right = Array.from(editor.getBody().querySelectorAll('.col p'))[1];
+		select(right);
+
+		expect(editor.__syInsertLine.blockOf(right)).toBe(right);
+
+		editor.__syInsertLine.after.click();
+		document.querySelectorAll('.sy-wysiwyg-menu button')[0].click();
+
+		const column = right.parentNode;
+		expect(column.children).toHaveLength(2);
+		expect(column.children[1].tagName).toBe('P');
+		expect(column.children[1].innerHTML).toBe('<br>');
+	});
+
+	it('climbs one level at a time with the corner button', async () => {
+		const row = '<div class="row"><div class="col"><p>gauche</p></div><div class="col"><p>droite</p></div></div>';
+		await boot(sy, row);
+
+		const paragraph = Array.from(editor.getBody().querySelectorAll('.col p'))[1];
+		const column = paragraph.parentNode;
+		const api = editor.__syInsertLine;
+
+		select(paragraph);
+		expect(api.up.getAttribute('data-visible')).toBe('1');
+
+		api.up.click();
+		// The frame is now the column itself.
+		expect(api.block()).toBe(column);
+		expect(api.up.getAttribute('data-visible')).toBe('1');
+
+		api.raise();
+		expect(api.block()).toBe(column.parentNode);
+		expect(api.after.getAttribute('data-visible')).toBe('1');
+		// Reached the row: nothing left to climb.
+		expect(api.up.getAttribute('data-visible')).toBe('0');
+
+		api.lower();
+		expect(api.up.getAttribute('data-visible')).toBe('1');
+	});
+
+	it('climbs with Alt+ArrowUp and comes back with Alt+ArrowDown', async () => {
+		const row = '<div class="row"><div class="col"><p>gauche</p></div></div>';
+		await boot(sy, row);
+
+		const paragraph = editor.getBody().querySelector('.col p');
+		const body = editor.getBody();
+
+		select(paragraph);
+		body.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true}));
+		// One climb: the frame is the `.col`.
+		expect(editor.__syInsertLine.block()).toBe(paragraph.parentNode);
+		expect(editor.__syInsertLine.frame.getAttribute('data-visible')).toBe('1');
+
+		body.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true}));
+		expect(editor.__syInsertLine.block()).toBe(paragraph);
+	});
+
 	it('inserts a component at the aimed point, below the trailing block', async () => {
 		stubRender();
 		await boot(sy, trailing);
 
-		editor.__syInsertLine.endBar.click();
+		select(editor.getBody().querySelector('[data-sycomponent]'));
+		editor.__syInsertLine.after.click();
 		document.querySelectorAll('.sy-wysiwyg-menu button')[1].click();
 		await flush();
 
@@ -946,7 +983,5 @@ describe('insert line (selection frame + end bar)', () => {
 		expect(nodes[1].getAttribute('contenteditable')).toBe('false');
 		expect(nodes[1].getAttribute('data-sycomponent-slot')).toBe('{CONTACT_FORM}');
 		expect(nodes[1].textContent).toBe('rendu');
-		// The bar stays last: the component is inserted before it.
-		expect(editor.getBody().lastElementChild).toBe(editor.__syInsertLine.endBar);
 	});
 });

@@ -591,9 +591,12 @@
 	var INSERT_FRAME_CLASS = 'sy-insert-frame';
 	var INSERT_LINE_CLASS = 'sy-insert-line';
 	var INSERT_ADD_CLASS = 'sy-insert-add';
-	var INSERT_END_CLASS = 'sy-insert-end';
+	var INSERT_UP_CLASS = 'sy-insert-up';
 	var INSERT_ADD_SIZE = 24;    // px, the round "+" diameter
-	var INSERT_SELECTOR = 'p,div,h1,h2,h3,h4,h5,h6,ul,ol,table,blockquote,figure,pre';
+	var INSERT_UP_SIZE = 18;     // px, the "one level up" button diameter
+	var INSERT_SELECTOR = 'p,div,section,article,aside,header,footer,h1,h2,h3,h4,h5,h6,ul,ol,table,blockquote,figure,pre';
+	// A parent that cannot hold block children: climbing further is required.
+	var INSERT_PHRASING = /^(P|H[1-6]|A|SPAN|LI|TD|TH|DT|DD|FIGCAPTION|PRE|BUTTON|LABEL|SUMMARY|STRONG|EM|B|I|U|S|CODE|SMALL|SUB|SUP)$/;
 
 	var INSERT_CSS = '.sy-insert-frame{position:fixed;z-index:1590;display:none;pointer-events:none;'
 		+ 'border-radius:.35rem;box-shadow:0 0 0 1px rgba(17,24,39,.2),0 0 0 4px rgba(17,24,39,.045)}'
@@ -607,14 +610,13 @@
 		+ 'font:400 17px/1 system-ui,sans-serif;box-shadow:0 1px 2px rgba(17,24,39,.14)}'
 		+ '.sy-insert-add[data-visible="1"]{display:flex}'
 		+ '.sy-insert-add:hover{border-color:rgba(17,24,39,.42);color:#111827}'
-		+ '.sy-insert-add:focus-visible{outline:2px solid rgba(17,24,39,.35);outline-offset:2px}'
-		+ '.sy-insert-end{display:flex;align-items:center;gap:.4rem;width:100%;box-sizing:border-box;'
-		+ 'margin:.75rem 0 0;padding:.32rem .55rem;border:1px dashed rgba(17,24,39,.1);border-radius:.45rem;'
-		+ 'background:transparent;color:#9ca3af;cursor:pointer;user-select:none;'
-		+ 'font:400 .78rem/1.2 system-ui,sans-serif;'
-		+ 'transition:border-color .12s ease,color .12s ease,background-color .12s ease}'
-		+ '.sy-insert-end:hover{border-color:rgba(17,24,39,.28);color:#374151;background:rgba(17,24,39,.03)}'
-		+ '.sy-insert-end::before{content:"+";font:400 .95rem/1 system-ui,sans-serif;color:inherit}';
+		+ '.sy-insert-add:focus-visible,.sy-insert-up:focus-visible{outline:2px solid rgba(17,24,39,.35);outline-offset:2px}'
+		+ '.sy-insert-up{position:fixed;z-index:1601;display:none;align-items:center;justify-content:center;'
+		+ 'width:18px;height:18px;padding:0;border:1px solid rgba(17,24,39,.16);border-radius:50%;'
+		+ 'background:#fff;color:#6b7280;cursor:pointer;'
+		+ 'font:400 11px/1 system-ui,sans-serif;box-shadow:0 1px 2px rgba(17,24,39,.12)}'
+		+ '.sy-insert-up[data-visible="1"]{display:flex}'
+		+ '.sy-insert-up:hover{border-color:rgba(17,24,39,.42);color:#111827}';
 
 	function insertLineEnabled(editor) {
 		return settings(editor).insertLine === true;
@@ -810,15 +812,13 @@
 		var line = overlay('div', INSERT_LINE_CLASS);
 		var before = addButton('Insérer un bloc avant');
 		var after = addButton('Insérer un bloc après');
+		var up = overlay('button', INSERT_UP_CLASS, '\u2303');
+		up.type = 'button';
+		up.setAttribute('aria-label', 'Remonter d\'un niveau');
+		up.setAttribute('title', 'Remonter d\'un niveau (Alt+\u2191)');
 
-		var endBar = doc.createElement('div');
-		endBar.className = INSERT_END_CLASS;
-		endBar.setAttribute('role', 'button');
-		endBar.setAttribute('tabindex', '-1');
-		endBar.setAttribute('contenteditable', 'false');
-		endBar.setAttribute('data-mce-bogus', 'all');
-		endBar.textContent = 'Ajouter un bloc';
-
+		var deepest = null;    // deepest block around the caret
+		var raised = null;     // block the author climbed to, if any
 		var current = null;    // framed block, the insertion reference
 
 		function show(element, visible) {
@@ -830,26 +830,47 @@
 		}
 
 		function hide() {
+			deepest = null;
+			raised = null;
 			current = null;
 			show(frame, false);
 			show(before, false);
 			show(after, false);
+			show(up, false);
 			hideLine();
 		}
 
-		/** Top level block holding `node`, if it may take a neighbour. */
+		/** Can `parent` receive a new block sibling? */
+		function acceptsBlocks(parent) {
+			if (!parent || parent.nodeType !== 1) return false;
+			if (INSERT_PHRASING.test(parent.tagName)) return false;
+			if (parent.closest && parent.closest('[data-mce-bogus]')) return false;
+			if (parent.closest && (parent.closest('[data-sycomponent]') || parent.closest('[data-sylock="html"]'))) return false;
+			return true;
+		}
+
+		/**
+		 * Deepest block around `node`.
+		 *
+		 * A paragraph inside a Bootstrap column is the reference, not the
+		 * enclosing `.row`: the "+" must add a block *in the column*. The
+		 * author climbs to the column or the row with the corner button when
+		 * that is what they want (`.row > .col` is a common case).
+		 */
 		function blockOf(node) {
 			if (!node) return null;
 			if (node.nodeType === 3) node = node.parentNode;
 			if (!node || node.nodeType !== 1 || node === root || !root.contains(node)) return null;
 			if (node.closest && node.closest('[data-mce-bogus]')) return null;
-			while (node.parentNode && node.parentNode !== root) node = node.parentNode;
-			if (node.parentNode !== root || node === endBar) return null;
-			if (!node.matches || !node.matches(INSERT_SELECTOR)) return null;
-			return node;
+			var element = node;
+			while (element && element !== root) {
+				if (element.matches && element.matches(INSERT_SELECTOR) && acceptsBlocks(element.parentNode)) return element;
+				element = element.parentNode;
+			}
+			return null;
 		}
 
-		/** Frame `block` and put one "+" on each of its horizontal edges. */
+		/** Frame `block`, with one "+" on each horizontal edge and the level button. */
 		function place(block) {
 			var rect = block.getBoundingClientRect();
 			var view = doc.defaultView || window;
@@ -881,6 +902,19 @@
 			after.style.top = bottom + 'px';
 			show(before, true);
 			show(after, true);
+
+			// Nested block: a small "one level up" button stacked above the top
+			// "+", in the margin, so `.col > p` can climb to `.col`, then to
+			// `.row`. It never covers the content.
+			var nested = block.parentNode && block.parentNode !== root;
+			if (nested) {
+				var upLeft = Math.round(left + (INSERT_ADD_SIZE - INSERT_UP_SIZE) / 2);
+				var upTop = Math.round(top - INSERT_UP_SIZE - 4);
+				if (upTop < 2) upTop = Math.round(bottom + INSERT_ADD_SIZE + 4);
+				up.style.left = upLeft + 'px';
+				up.style.top = upTop + 'px';
+			}
+			show(up, !!nested);
 		}
 
 		/** Preview where the block will land when hovering one of the "+". */
@@ -905,8 +939,41 @@
 				hide();
 				return;
 			}
+			// A new caret position forgets the level the author climbed to.
+			if (block !== deepest) {
+				deepest = block;
+				raised = null;
+			}
+			if (raised && raised.isConnected !== false && root.contains(raised)) {
+				current = raised;
+				place(raised);
+				return;
+			}
 			current = block;
 			place(block);
+		}
+
+		/** Frame the parent block: the author wants a sibling at that level. */
+		function raise() {
+			var block = current || deepest;
+			if (!block) return;
+			var parent = block.parentNode;
+			if (!parent || parent === root) return;
+			if (!parent.matches || !parent.matches(INSERT_SELECTOR)) return;
+			raised = parent;
+			current = parent;
+			place(parent);
+		}
+
+		/** Back to the deepest block around the caret. */
+		function lower() {
+			raised = null;
+			if (!deepest || deepest.isConnected === false) {
+				hide();
+				return;
+			}
+			current = deepest;
+			place(deepest);
 		}
 
 		function openFrom(side, button) {
@@ -937,36 +1004,26 @@
 			});
 		});
 
-		/** Last real block of the body (the bar and the markers are not). */
-		function lastBlock() {
-			var blocks = Array.prototype.filter.call(root.children, function (element) {
-				return element !== endBar && !(element.closest && element.closest('[data-mce-bogus]'));
-			});
-			return blocks.length ? blocks[blocks.length - 1] : null;
-		}
-
-		/** Keep the bar the last node of the content. */
-		function placeEndBar() {
-			if (endBar.parentNode === root && root.lastElementChild === endBar) return;
-			var run = function () {
-				root.appendChild(endBar);
-			};
-			if (editor.undoManager && typeof editor.undoManager.ignore === 'function') editor.undoManager.ignore(run);
-			else run();
-		}
-
-		endBar.addEventListener('mousedown', function (event) {
+		up.addEventListener('mousedown', function (event) {
 			event.preventDefault();
 			event.stopPropagation();
 		});
-		endBar.addEventListener('click', function (event) {
+		up.addEventListener('click', function (event) {
 			event.preventDefault();
 			event.stopPropagation();
-			var block = lastBlock();
-			var anchor = block ? afterAnchor(block) : {parent: root, before: null};
-			var box = endBar.getBoundingClientRect();
-			openMenu(editor, Math.round(box.left + 12), Math.round(box.bottom + 4), insertEntries(editor, anchor));
+			raise();
 		});
+
+		function onKeyDown(event) {
+			if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+			if (!root.contains(event.target)) return;
+			// Caught on the document: HugeRTE takes Alt+Arrow for itself on the
+			// body and stops the propagation of the event.
+			event.preventDefault();
+			event.stopPropagation();
+			if (event.key === 'ArrowUp') raise();
+			else lower();
+		}
 
 		function onScroll() {
 			if (current) place(current);
@@ -975,43 +1032,44 @@
 		/** A click outside both the content and the affordances drops the frame. */
 		function onDocMouseDown(event) {
 			if (root.contains(event.target)) return;
-			if (before.contains(event.target) || after.contains(event.target)) return;
-			if (endBar.contains(event.target)) return;
+			if (before.contains(event.target) || after.contains(event.target) || up.contains(event.target)) return;
 			hide();
 		}
 
-		// SetContent() rewrites the body: the bar has to come back, the frame
-		// refers to a node that no longer exists.
-		editor.on('SetContent', function () {
-			hide();
-			placeEndBar();
-		});
+		// SetContent() rewrites the body: the frame refers to a node that no
+		// longer exists.
+		editor.on('SetContent', hide);
 		editor.on('NodeChange', update);
 		editor.on('focus', update);
+		doc.addEventListener('keydown', onKeyDown, true);
 		doc.addEventListener('mousedown', onDocMouseDown, true);
 		doc.addEventListener('scroll', onScroll, true);
 		doc.defaultView && doc.defaultView.addEventListener('resize', onScroll);
 
-		placeEndBar();
-
 		editor.on('remove', function () {
+			doc.removeEventListener('keydown', onKeyDown, true);
 			doc.removeEventListener('mousedown', onDocMouseDown, true);
 			doc.removeEventListener('scroll', onScroll, true);
 			if (doc.defaultView) doc.defaultView.removeEventListener('resize', onScroll);
-			[frame, line, before, after, endBar].forEach(function (element) {
-				if (element && element.parentNode) element.parentNode.removeChild(element);
+			[frame, line, before, after, up].forEach(function (element) {
+				if (element.parentNode) element.parentNode.removeChild(element);
 			});
 		});
 
 		var api = {
 			hide: hide,
 			update: update,
+			raise: raise,
+			lower: lower,
 			frame: frame,
 			line: line,
 			before: before,
 			after: after,
-			endBar: endBar,
+			up: up,
 			blockOf: blockOf,
+			block: function () {
+				return current;
+			},
 			entries: function (element) {
 				return insertEntries(editor, afterAnchor(element));
 			}

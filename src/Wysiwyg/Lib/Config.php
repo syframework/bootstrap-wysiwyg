@@ -111,8 +111,9 @@ class Config {
 			'imageClass'      => self::string($raw, 'image-class', ''),
 			'imageStripStyle' => self::bool($raw, 'image-strip-style', false),
 			'blocksIndent'    => self::bool($raw, 'blocks-indent', false),
-			// Ghost insertion block between blocks and after the last one
-			// (ex-CKEditor magicline), see `syplugins.js`.
+			// Insertion affordances: the selected block is framed and gets a
+			// "+" on each edge, plus one level up (ex-CKEditor magicline, ex
+			// ghost block), see `syplugins.js`.
 			'insertLine'      => self::bool($raw, 'insert-line', false),
 			// left, center, right, justify: Bootstrap classes instead of the
 			// inline `style` that `HtmlSanitizer` drops on save.
