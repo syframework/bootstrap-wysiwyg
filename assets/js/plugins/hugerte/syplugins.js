@@ -566,60 +566,46 @@
 	}
 
 	/* ---------------------------------------------------------------------
-	 * Insert line: ghost block in the flow (CKEditor's magicline)
+	 * Insertion affordances: gutter "+" and end-of-content bar
 	 *
-	 * No HugeRTE option provides it. While the pointer aims at an empty band
-	 * between two blocks — or after the last one, which is the only way to add
-	 * a block below a trailing component — a placeholder is inserted **in the
-	 * flow**, pushing the next blocks down, so the preview is faithful.
+	 * CKEditor 4's magicline drew a red line between blocks, and the first
+	 * version of this plugin painted a placeholder *in the flow*: both pushed
+	 * the content around, appeared on every hover and stayed hard to aim.
 	 *
-	 * Clicking it inserts a block and puts the caret inside; the `chevron`
-	 * opens the same insertion menu as the component context menu (paragraph,
-	 * component, image, table, div), so the wanted block is inserted at the
-	 * aimed position instead of through the toolbar afterwards.
+	 * Two minimalist affordances replace them, and neither ever touches the
+	 * flow while the pointer moves:
+	 *  - a round "+" in the left gutter of the hovered block (Notion /
+	 *    Gutenberg style): it opens the insertion menu and adds a block
+	 *    *after* that block;
+	 *  - a discreet "Ajouter un bloc" bar after the last block, always there,
+	 *    so a trailing component can be followed without aiming at a band.
 	 *
-	 * The ghost is `contenteditable=false` and `data-mce-bogus`: it never
-	 * reaches `getContent()`.
+	 * Both are `contenteditable=false` + `data-mce-bogus`: HugeRTE never
+	 * serializes them, so `getContent()` stays clean.
 	 * ------------------------------------------------------------------ */
 
 	var INSERT_STYLE_ID = 'sy-insert-style';
-	var INSERT_GHOST_CLASS = 'sy-insert-ph';
+	var INSERT_GUTTER_CLASS = 'sy-insert-gutter';
+	var INSERT_END_CLASS = 'sy-insert-end';
+	var INSERT_GUTTER_SIZE = 24;    // px, the round "+" diameter
+	var INSERT_GUTTER_DELAY = 140;  // hover delay before the "+" appears
 	var INSERT_SELECTOR = 'p,div,h1,h2,h3,h4,h5,h6,ul,ol,table,blockquote,figure,pre';
-	var INSERT_CONTAINERS = 'div,section,article,main,td,li,blockquote,figure,body';
-	var INSERT_MIN_GAP = 2;        // empty band (px) before offering an insertion
-	var INSERT_EDGE_TOLERANCE = 6; // accept a point a few px away from the band
-	var INSERT_EDGE_BAND = 28;     // band above the first / below the last block
-	var INSERT_HIDE_DELAY = 180;
-	// Phrasing parents: inserting a block there would break the structure.
-	var INSERT_PHRASING = /^(P|H[1-6]|A|SPAN|LI|TD|TH|DT|DD|FIGCAPTION|PRE|BUTTON|LABEL|SUMMARY)$/;
-	// Subtrees never used as a boundary.
-	var INSERT_BLOCKED = '[data-sycomponent],[data-sylock="html"],span.sytranslate';
-	// Component chrome: a child block there is not a boundary.
-	var INSERT_CHROME = '.accordion-header,.card-header,.card-footer,nav,thead,tbody,tfoot,tr,.tox';
-	// Opaque containers: no boundary between their children, nor at their end.
-	var INSERT_OPAQUE = '.accordion,.accordion-item,.card,.list-group,.carousel,.table-responsive,.modal,.offcanvas,.dropdown-menu,.nav';
 
-	var INSERT_CSS = '.sy-insert-ph{display:flex;align-items:center;gap:.5rem;box-sizing:border-box;'
-		+ 'margin:.4rem 0;padding:.25rem .6rem;border:2px dashed rgba(99,102,241,.55);border-radius:.5rem;'
-		+ 'background:repeating-linear-gradient(135deg,rgba(99,102,241,.07) 0 8px,rgba(99,102,241,.02) 8px 16px);'
-		+ 'cursor:pointer;user-select:none;box-shadow:0 0 0 3px rgba(99,102,241,.06)}'
-		+ '.sy-insert-ph:hover{border-color:rgba(79,70,229,.85);'
-		+ 'background:repeating-linear-gradient(135deg,rgba(99,102,241,.13) 0 8px,rgba(99,102,241,.04) 8px 16px)}'
-		+ '.sy-insert-ph-plus{flex:none;width:24px;height:24px;display:inline-flex;align-items:center;'
-		+ 'justify-content:center;border-radius:50%;background:#6366f1;color:#fff;'
-		+ 'font:700 15px/1 system-ui,sans-serif;box-shadow:0 1px 4px rgba(49,46,129,.28)}'
-		+ '.sy-insert-ph-label{font:700 .8rem/1 system-ui,sans-serif;color:#4338ca;'
-		+ 'background:rgba(255,255,255,.95);padding:.24rem .55rem;border-radius:999px;white-space:nowrap}'
-		+ '.sy-insert-ph-hint{font:.72rem/1 system-ui,sans-serif;color:#4f46e5;'
-		+ 'background:rgba(255,255,255,.85);padding:.22rem .5rem;border-radius:999px;'
-		+ 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
-		+ '.sy-insert-ph-hint:empty{display:none}'
-		+ '.sy-insert-ph-more{flex:none;margin-left:auto;padding:3px 7px;cursor:pointer;'
-		+ 'border:1px solid rgba(99,102,241,.5);border-radius:.4rem;background:#fff;color:#4338ca;'
-		+ 'font:700 12px/1 system-ui,sans-serif}'
-		+ '.sy-insert-ph-more:hover{background:#eef2ff}'
-		+ '.sy-insert-frame{position:fixed;z-index:1599;display:none;pointer-events:none;'
-		+ 'border:1px dashed rgba(99,102,241,.4);border-radius:.4rem;box-shadow:0 0 0 3px rgba(99,102,241,.05)}';
+	var INSERT_CSS = '.sy-insert-gutter{position:fixed;z-index:1600;display:flex;align-items:center;'
+		+ 'justify-content:center;width:24px;height:24px;padding:0;border:1px solid rgba(17,24,39,.16);'
+		+ 'border-radius:50%;background:#fff;color:#4b5563;cursor:pointer;'
+		+ 'font:400 17px/1 system-ui,sans-serif;box-shadow:0 1px 2px rgba(17,24,39,.14);'
+		+ 'opacity:0;pointer-events:none;transition:opacity .12s ease,border-color .12s ease,color .12s ease}'
+		+ '.sy-insert-gutter[data-visible="1"]{opacity:1;pointer-events:auto}'
+		+ '.sy-insert-gutter:hover{border-color:rgba(17,24,39,.42);color:#111827}'
+		+ '.sy-insert-gutter:focus-visible{outline:2px solid rgba(17,24,39,.35);outline-offset:2px}'
+		+ '.sy-insert-end{display:flex;align-items:center;gap:.4rem;width:100%;box-sizing:border-box;'
+		+ 'margin:.75rem 0 0;padding:.32rem .55rem;border:1px dashed rgba(17,24,39,.1);border-radius:.45rem;'
+		+ 'background:transparent;color:#9ca3af;cursor:pointer;user-select:none;'
+		+ 'font:400 .78rem/1.2 system-ui,sans-serif;'
+		+ 'transition:border-color .12s ease,color .12s ease,background-color .12s ease}'
+		+ '.sy-insert-end:hover{border-color:rgba(17,24,39,.28);color:#374151;background:rgba(17,24,39,.03)}'
+		+ '.sy-insert-end::before{content:"+";font:400 .95rem/1 system-ui,sans-serif;color:inherit}';
 
 	function insertLineEnabled(editor) {
 		return settings(editor).insertLine === true;
@@ -642,6 +628,21 @@
 	/** `{parent, before}` of the insertion point right before `node`. */
 	function beforeAnchor(node) {
 		return node ? {parent: node.parentNode, before: node} : null;
+	}
+
+	/**
+	 * Effective `before` node of an insertion.
+	 *
+	 * A null `before` means "append", but a trailing helper (the end-of-content
+	 * bar, a HugeRTE marker) must stay last: the new block goes before it.
+	 */
+	function beforeOf(parent, before) {
+		if (before || !parent) return before;
+		var last = parent.lastChild;
+		while (last && last.nodeType === 1 && last.closest && last.closest('[data-mce-bogus]')) {
+			last = last.previousSibling;
+		}
+		return last ? last.nextSibling : null;
 	}
 
 	/**
@@ -673,13 +674,14 @@
 
 		releaseFakeSelection(editor, anchor);
 
-		// `anchor.before` may be the ghost or a HugeRTE helper: it can leave the
-		// DOM at any moment, so only trust a node that still has this parent.
+		// `anchor.before` may be a helper: it can leave the DOM at any moment,
+		// so only trust a node that still has this parent.
 		var before = anchor.before;
 		while (before && before.nodeType === 1 && before.closest && before.closest('[data-mce-bogus]')) {
 			before = before.nextSibling;
 		}
 		if (before && before.parentNode !== anchor.parent) before = null;
+		before = beforeOf(anchor.parent, before);
 		var run = function () {
 			anchor.parent.insertBefore(node, before);
 		};
@@ -763,35 +765,10 @@
 		return entries;
 	}
 
-	/** Human readable name of a block, used by the ghost hint. */
-	function blockLabel(element) {
-		if (!element) return 'contenu';
-		if (element.getAttribute && element.getAttribute('data-sycomponent')) {
-			return 'composant « ' + element.getAttribute('data-sycomponent') + ' »';
-		}
-		if (element.getAttribute && element.getAttribute('data-sylock') === 'html') return 'bloc verrouillé';
-		var name = (element.tagName || 'div').toLowerCase();
-		if (name === 'p') return 'paragraphe';
-		if (/^h[1-6]$/.test(name)) return 'titre ' + name;
-		if (name === 'ul' || name === 'ol') return 'liste';
-		if (name === 'table') return 'tableau';
-		if (name === 'blockquote') return 'citation';
-		if (name === 'figure') return 'figure';
-		if (name === 'pre') return 'code';
-		return 'section';
-	}
-
-	function containerLabel(element, root) {
-		if (!element || element === root) return 'le contenu';
-		if (element.id) return '#' + element.id;
-		var cls = (element.getAttribute('class') || '').split(/\s+/).filter(Boolean)[0];
-		return cls ? '.' + cls : (element.tagName || 'div').toLowerCase();
-	}
-
 	/**
-	 * Attach the ghost block to one editor: gap detection, preview, insertion.
+	 * Attach the insertion affordances to one editor.
 	 *
-	 * @returns {{hide: Function, gaps: Function, gapAt: Function, placeholder: Element}}
+	 * @returns {{hide: Function, gutter: Element, endBar: Element, blockAt: Function}}
 	 */
 	function installInsertLine(editor) {
 		var doc = editor.getDoc();
@@ -799,374 +776,194 @@
 		if (!doc || !root) return null;
 		insertStyle(editor);
 
-		var frame = doc.createElement('div');
-		frame.className = 'sy-insert-frame';
-		frame.setAttribute('contenteditable', 'false');
-		frame.setAttribute('data-mce-bogus', 'all');
-		doc.body.appendChild(frame);
+		// The "+" lives in the page, not in the editable body: it must never
+		// take part in the content, the selection or the undo stack.
+		var gutter = doc.createElement('button');
+		gutter.type = 'button';
+		gutter.className = INSERT_GUTTER_CLASS;
+		gutter.setAttribute('aria-label', 'Ajouter un bloc après');
+		gutter.setAttribute('contenteditable', 'false');
+		gutter.setAttribute('data-mce-bogus', 'all');
+		gutter.setAttribute('data-visible', '0');
+		gutter.textContent = '+';
+		doc.body.appendChild(gutter);
 
-		var ghost = doc.createElement('div');
-		ghost.className = INSERT_GHOST_CLASS;
-		ghost.setAttribute('contenteditable', 'false');
-		ghost.setAttribute('data-mce-bogus', 'all');
-		ghost.setAttribute('draggable', 'false');
-		ghost.innerHTML = '<span class="sy-insert-ph-plus" aria-hidden="true">+</span>'
-			+ '<span class="sy-insert-ph-label">Nouveau bloc</span>'
-			+ '<span class="sy-insert-ph-hint"></span>'
-			+ '<button type="button" class="sy-insert-ph-more" aria-label="Choisir le type de bloc">▾</button>';
+		var endBar = doc.createElement('div');
+		endBar.className = INSERT_END_CLASS;
+		endBar.setAttribute('role', 'button');
+		endBar.setAttribute('tabindex', '-1');
+		endBar.setAttribute('contenteditable', 'false');
+		endBar.setAttribute('data-mce-bogus', 'all');
+		endBar.textContent = 'Ajouter un bloc';
 
-		var hint = ghost.querySelector('.sy-insert-ph-hint');
-		var more = ghost.querySelector('.sy-insert-ph-more');
-		var anchor = null;
-		var hideTimer = null;
+		var current = null;    // top level block the "+" points at
+		var shown = false;
+		var showTimer = null;
 
-		function detach() {
-			if (!ghost.parentNode) return;
-			var run = function () {
-				ghost.parentNode.removeChild(ghost);
-			};
-			if (editor.undoManager && typeof editor.undoManager.ignore === 'function') editor.undoManager.ignore(run);
-			else run();
+		function hideGutter() {
+			clearTimeout(showTimer);
+			showTimer = null;
+			current = null;
+			if (!shown) return;
+			shown = false;
+			gutter.setAttribute('data-visible', '0');
 		}
 
-		function hide() {
-			clearTimeout(hideTimer);
-			detach();
-			frame.style.display = 'none';
-			anchor = null;
+		/** Place the "+" in the left margin of `block`, clamped to the viewport. */
+		function placeGutter(block) {
+			var rect = block.getBoundingClientRect();
+			var view = doc.defaultView || window;
+			var height = (doc.documentElement && doc.documentElement.clientHeight) || view.innerHeight || 0;
+			var top = Math.round(rect.top + Math.min(4, Math.max(0, rect.height / 2 - INSERT_GUTTER_SIZE / 2)));
+			// No margin to spare (narrow column, phone): sit on the block edge.
+			var left = Math.round(rect.left - INSERT_GUTTER_SIZE - 8);
+			if (left < 4) left = Math.round(rect.left + 4);
+			if (top < 4) top = 4;
+			if (height && top + INSERT_GUTTER_SIZE > height - 4) top = height - INSERT_GUTTER_SIZE - 4;
+			gutter.style.top = top + 'px';
+			gutter.style.left = left + 'px';
 		}
 
-		function scheduleHide() {
-			clearTimeout(hideTimer);
-			hideTimer = setTimeout(hide, INSERT_HIDE_DELAY);
+		function showGutter(block) {
+			if (!block || block.isConnected === false || current !== block) return;
+			placeGutter(block);
+			shown = true;
+			gutter.setAttribute('data-visible', '1');
 		}
 
-		function cancelHide() {
-			clearTimeout(hideTimer);
+		/** Top level block under the pointer, when the pointer is over the content. */
+		function blockAt(event) {
+			var node = event.target;
+			if (!node || node.nodeType !== 1 || !root.contains(node)) return null;
+			if (node.closest && node.closest('[data-mce-bogus]')) return null;
+			while (node.parentNode && node.parentNode !== root) node = node.parentNode;
+			if (node.parentNode !== root || node === endBar) return null;
+			if (!node.matches || !node.matches(INSERT_SELECTOR)) return null;
+			var rect = node.getBoundingClientRect();
+			if (event.clientY < rect.top || event.clientY > rect.bottom) return null;
+			return node;
 		}
 
-		function visible(element) {
-			var rect = element.getBoundingClientRect();
-			if (!rect.width && !rect.height) return false;
-			var style = doc.defaultView.getComputedStyle(element);
-			return style.display !== 'none' && style.visibility !== 'hidden';
-		}
-
-		function depthOf(element) {
-			var depth = 0;
-			while (element && element !== root) {
-				depth++;
-				element = element.parentElement;
-			}
-			return depth;
-		}
-
-		function isBlock(element) {
-			return element && element.nodeType === 1 && element !== ghost && element.matches
-				&& !(element.closest && element.closest('[data-mce-bogus]'))
-				&& element.matches(INSERT_SELECTOR) && visible(element);
-		}
-
-		function canInsertAround(element) {
-			var parent = element.parentElement;
-			if (!parent || parent === root) return true;
-			if (INSERT_PHRASING.test(parent.tagName)) return false;
-			if (parent.closest && parent.closest(INSERT_BLOCKED)) return false;
-			if (element.closest && element.closest(INSERT_CHROME)) return false;
-			return true;
-		}
-
-		function paddingOf(element, side) {
-			var style = doc.defaultView.getComputedStyle(element);
-			return parseFloat(style['padding' + side] || '0') || 0;
-		}
-
-		/** Empty bands where a block may be inserted, deepest first. */
-		function collectGaps() {
-			var containers = [root];
-			Array.prototype.forEach.call(root.querySelectorAll(INSERT_CONTAINERS), function (element) {
-				if (element !== ghost) containers.push(element);
-			});
-
-			var gaps = [];
-
-			containers.forEach(function (container) {
-				// Opaque when the container or its direct parent is: `.accordion-body`
-				// stays editable, `.accordion-item` does not.
-				if (container !== root && container.matches && (
-					container.matches(INSERT_OPAQUE)
-					|| (container.parentElement && container.parentElement.matches && container.parentElement.matches(INSERT_OPAQUE))
-				)) return;
-				var children = Array.prototype.filter.call(container.children, function (element) {
-					return isBlock(element);
-				});
-				if (!children.length) return;
-
-				var box = container.getBoundingClientRect();
-				var firstTop = children[0].getBoundingClientRect().top;
-				var lastBottom = children[children.length - 1].getBoundingClientRect().bottom;
-				// Edge band: offer an insertion zone above the first and below the last
-				// block even without a margin, otherwise a trailing component can never
-				// be followed by a new block.
-				var top = Math.max(box.top + paddingOf(container, 'Top'), firstTop - INSERT_EDGE_BAND);
-				var bottom = Math.min(
-					Math.max(box.bottom - paddingOf(container, 'Bottom'), lastBottom + INSERT_EDGE_BAND),
-					lastBottom + INSERT_EDGE_BAND * 2
-				);
-
-				children.forEach(function (child, index) {
-					var rect = child.getBoundingClientRect();
-					var prev = children[index - 1] || null;
-
-					if (!canInsertAround(child)) {
-						top = rect.bottom;
-						return;
-					}
-
-					if (rect.top - top >= INSERT_MIN_GAP) {
-						gaps.push({
-							top: top,
-							bottom: rect.top,
-							left: rect.left,
-							right: rect.right,
-							prev: prev && canInsertAround(prev) ? prev : null,
-							next: child,
-							depth: depthOf(child)
-						});
-					}
-					top = rect.bottom;
-				});
-
-				var last = children[children.length - 1];
-				if (canInsertAround(last) && bottom - top >= INSERT_MIN_GAP) {
-					gaps.push({
-						top: top,
-						bottom: bottom,
-						left: last.getBoundingClientRect().left,
-						right: last.getBoundingClientRect().right,
-						prev: last,
-						next: null,
-						depth: depthOf(last)
-					});
-				}
-			});
-
-			return gaps;
-		}
-
-		/**
-		 * Gap that appends at the end of the content (outermost `next === null`).
-		 *
-		 * A layout container such as a Bootstrap `.row > .col` exposes its own
-		 * end band inside the row: below the last block of the page the author
-		 * means "after everything", not "inside the last column".
-		 */
-		function endGap(gaps) {
-			var best = null;
-			gaps.forEach(function (gap) {
-				if (gap.next !== null) return;
-				if (!best || gap.depth < best.depth) best = gap;
-			});
-			return best;
-		}
-
-		function covers(gap, event) {
-			return event.clientX >= gap.left - 8 && event.clientX <= gap.right + 8
-				&& event.clientY >= gap.top - INSERT_EDGE_TOLERANCE
-				&& event.clientY <= gap.bottom + INSERT_EDGE_TOLERANCE;
-		}
-
-		function gapAt(event) {
-			var gaps = collectGaps();
-			// Below the last block the author means "after everything": the end
-			// band wins over the nested ones. The reference comes from the gap
-			// itself, not from `root.lastChild` — HugeRTE leaves markers such as
-			// `.mce-visual-caret` in the body.
-			var tail = endGap(gaps);
-			if (tail && tail.prev && covers(tail, event)
-				&& event.clientY >= tail.prev.getBoundingClientRect().bottom - 2) return tail;
-
-			var best = null;
-			gaps.forEach(function (gap) {
-				if (!covers(gap, event)) return;
-				if (!best) {
-					best = gap;
-					return;
-				}
-				// The most local (deepest) band wins, then the thinnest one.
-				if (gap.depth > best.depth) {
-					best = gap;
-					return;
-				}
-				if (gap.depth === best.depth && (gap.bottom - gap.top) < (best.bottom - best.top)) best = gap;
-			});
-			return best;
-		}
-
-		function paintFrame(container) {
-			if (!container) {
-				frame.style.display = 'none';
-				return;
-			}
-			var box = container.getBoundingClientRect();
-			frame.style.display = 'block';
-			frame.style.top = Math.round(box.top) + 'px';
-			frame.style.left = Math.round(box.left) + 'px';
-			frame.style.width = Math.round(box.width) + 'px';
-			frame.style.height = Math.round(box.height) + 'px';
-		}
-
-		function showPreview(gap) {
-			anchor = gap;
-			ghost.style.height = Math.max(34, Math.min(44, Math.round(Math.min(gap.bottom - gap.top, 44)))) + 'px';
-
-			var reference = gap.next || gap.prev;
-			var container = reference ? reference.parentElement : null;
-			var alreadyThere = ghost.parentNode && (
-				gap.next ? ghost.nextSibling === gap.next : ghost.previousSibling === gap.prev
-			);
-
-			if (!alreadyThere) {
-				var run = function () {
-					if (gap.next) gap.next.parentNode.insertBefore(ghost, gap.next);
-					else if (gap.prev) gap.prev.parentNode.insertBefore(ghost, gap.prev.nextSibling);
-				};
-				if (editor.undoManager && typeof editor.undoManager.ignore === 'function') editor.undoManager.ignore(run);
-				else run();
-			}
-
-			hint.textContent = (gap.next ? 'avant ' : 'après ') + blockLabel(reference)
-				+ ' · dans ' + containerLabel(container, root);
-			paintFrame(container);
-		}
-
-		function inGhost(event) {
-			if (!ghost.parentNode) return false;
-			var box = ghost.getBoundingClientRect();
-			return event.clientX >= box.left - 2 && event.clientX <= box.right + 2
-				&& event.clientY >= box.top - 2 && event.clientY <= box.bottom + 2;
-		}
-
-		/** Insertion point of the current gap. */
-		function currentAnchor() {
-			if (!anchor) return null;
-			if (anchor.next) return beforeAnchor(anchor.next);
-			return afterAnchor(anchor.prev);
-		}
-
-		function insertParagraph() {
-			var point = currentAnchor();
-			if (!point) return;
-			// Insert while the ghost is still attached: it may be the node the
-			// block is inserted before, and `hide()` removes it.
-			insertBlockAt(editor, point, 'p');
-			hide();
-		}
-
-		// The last insertion band lies **below** the editable element: listening
-		// on `root` only would never see it. The gap geometry keeps the ghost
-		// inside the text column, so a document listener is safe.
 		var lastMove = 0;
 
 		function onMove(event) {
-			cancelHide();
 			if (event.buttons) {
-				hide();
+				hideGutter();
 				return;
 			}
 			if (editor.mode && typeof editor.mode.get === 'function' && editor.mode.get() !== 'design') {
-				hide();
+				hideGutter();
 				return;
 			}
 			if (doc.querySelector('.tox-dialog')) {
-				hide();
+				hideGutter();
 				return;
 			}
-			if (inGhost(event)) return;
+			// Leaving the content for the "+" itself must keep it visible.
+			if (gutter.contains(event.target)) return;
 
 			var now = Date.now();
 			if (now - lastMove < 40) return;
 			lastMove = now;
 
-			var gap = gapAt(event);
-			if (!gap) {
-				scheduleHide();
+			var block = blockAt(event);
+			if (!block) {
+				hideGutter();
 				return;
 			}
-			if (!anchor || anchor.next !== gap.next || anchor.prev !== gap.prev) showPreview(gap);
-		}
+			if (block === current) {
+				if (shown) placeGutter(block);
+				return;
+			}
 
-		function onRootLeave(event) {
-			if (event.relatedTarget && ghost.contains(event.relatedTarget)) return;
-			scheduleHide();
+			current = block;
+			clearTimeout(showTimer);
+			if (shown) {
+				shown = false;
+				gutter.setAttribute('data-visible', '0');
+			}
+			showTimer = setTimeout(function () {
+				showGutter(block);
+			}, INSERT_GUTTER_DELAY);
 		}
 
 		function onScroll() {
-			if (!anchor) return;
-			var reference = anchor.next || anchor.prev;
-			if (reference && reference.parentElement) paintFrame(reference.parentElement);
-		}
-
-		function onMouseDown(event) {
-			if (!ghost.contains(event.target)) hide();
-		}
-
-		function onDocumentMouseUp(event) {
-			if (!ghost.contains(event.target)) hide();
-		}
-
-		doc.addEventListener('mousemove', onMove);
-		if (doc.documentElement) doc.documentElement.addEventListener('mouseleave', onRootLeave);
-		root.addEventListener('mousedown', onMouseDown, true);
-		doc.addEventListener('scroll', onScroll, true);
-		doc.addEventListener('mouseup', onDocumentMouseUp, true);
-		doc.addEventListener('dragstart', hide, true);
-		doc.addEventListener('drop', hide, true);
-		doc.addEventListener('dragend', hide, true);
-
-		ghost.addEventListener('mouseenter', cancelHide);
-		ghost.addEventListener('mouseleave', scheduleHide);
-		ghost.addEventListener('mousedown', function (event) {
-			// Never let the ghost take the caret: the click inserts the block.
-			event.preventDefault();
-			event.stopPropagation();
-		});
-		ghost.addEventListener('click', function (event) {
-			event.preventDefault();
-			event.stopPropagation();
-			if (more.contains(event.target)) {
-				var point = currentAnchor();
-				if (!point) return;
-				var box = more.getBoundingClientRect();
-				openMenu(editor, Math.round(box.left), Math.round(box.bottom + 4), insertEntries(editor, point));
+			if (!shown || !current) {
+				hideGutter();
 				return;
 			}
-			insertParagraph();
+			placeGutter(current);
+		}
+
+		gutter.addEventListener('mousedown', function (event) {
+			// Never move the caret out of the editor.
+			event.preventDefault();
+			event.stopPropagation();
+		});
+		gutter.addEventListener('click', function (event) {
+			event.preventDefault();
+			event.stopPropagation();
+			var block = current;
+			if (!block || block.isConnected === false) return;
+			var box = gutter.getBoundingClientRect();
+			hideGutter();
+			openMenu(editor, Math.round(box.right + 6), Math.round(box.top), insertEntries(editor, afterAnchor(block)));
 		});
 
+		/** Last real block of the body (the bar and the markers are not). */
+		function lastBlock() {
+			var blocks = Array.prototype.filter.call(root.children, function (element) {
+				return element !== endBar && !(element.closest && element.closest('[data-mce-bogus]'));
+			});
+			return blocks.length ? blocks[blocks.length - 1] : null;
+		}
+
+		/** Keep the bar the last node of the content. */
+		function placeEndBar() {
+			if (endBar.parentNode === root && root.lastElementChild === endBar) return;
+			var run = function () {
+				root.appendChild(endBar);
+			};
+			if (editor.undoManager && typeof editor.undoManager.ignore === 'function') editor.undoManager.ignore(run);
+			else run();
+		}
+
+		endBar.addEventListener('mousedown', function (event) {
+			event.preventDefault();
+			event.stopPropagation();
+		});
+		endBar.addEventListener('click', function (event) {
+			event.preventDefault();
+			event.stopPropagation();
+			var block = lastBlock();
+			var anchor = block ? afterAnchor(block) : {parent: root, before: null};
+			var box = endBar.getBoundingClientRect();
+			openMenu(editor, Math.round(box.left + 12), Math.round(box.bottom + 4), insertEntries(editor, anchor));
+		});
+
+		doc.addEventListener('mousemove', onMove);
+		doc.addEventListener('scroll', onScroll, true);
+		// SetContent() rewrites the body: the bar has to come back.
+		editor.on('SetContent', placeEndBar);
+		editor.on('NodeChange', placeEndBar);
+
+		placeEndBar();
+
 		editor.on('remove', function () {
+			clearTimeout(showTimer);
 			doc.removeEventListener('mousemove', onMove);
-			if (doc.documentElement) doc.documentElement.removeEventListener('mouseleave', onRootLeave);
-			root.removeEventListener('mousedown', onMouseDown, true);
 			doc.removeEventListener('scroll', onScroll, true);
-			doc.removeEventListener('mouseup', onDocumentMouseUp, true);
-			doc.removeEventListener('dragstart', hide, true);
-			doc.removeEventListener('drop', hide, true);
-			doc.removeEventListener('dragend', hide, true);
-			hide();
-			if (frame.parentNode) frame.parentNode.removeChild(frame);
+			if (gutter.parentNode) gutter.parentNode.removeChild(gutter);
+			if (endBar.parentNode) endBar.parentNode.removeChild(endBar);
 		});
 
 		var api = {
-			hide: hide,
-			gaps: collectGaps,
-			gapAt: gapAt,
-			placeholder: ghost,
-			insertAt: function (point) {
-				return insertBlockAt(editor, point, 'p');
-			},
-			entries: function (point) {
-				return insertEntries(editor, point);
+			hide: hideGutter,
+			gutter: gutter,
+			endBar: endBar,
+			blockAt: blockAt,
+			entries: function (element) {
+				return insertEntries(editor, afterAnchor(element));
 			}
 		};
 		editor.__syInsertLine = api;
@@ -1606,7 +1403,7 @@
 			// In-place insertion: keep the rendered DOM path, the component is
 			// masked by `refreshComponent()` right after.
 			releaseFakeSelection(editor, anchor);
-			anchor.parent.insertBefore(element, anchor.before || null);
+			anchor.parent.insertBefore(element, beforeOf(anchor.parent, anchor.before));
 			refreshComponent(editor, element);
 			return element;
 		}
