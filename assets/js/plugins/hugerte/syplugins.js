@@ -783,6 +783,14 @@
 		return null;
 	}
 
+	/**
+	 * A snippet converted from CKEditor 4 usually ends with `<p>&nbsp;</p>`:
+	 * that filler paragraph was needed there to park the caret after a
+	 * `<div>`. HugeRTE does not need it, and it shows as an empty paragraph
+	 * after the insertion (the save pass strips it, but the editor keeps it).
+	 */
+	var TRAILING_EMPTY_BLOCK = /<p(?:\s[^>]*)?>(?:\s|&nbsp;|<br\s*\/?>)*<\/p>\s*$/i;
+
 	/** Flatten every accepted shape into `{title, description, content}`. */
 	function normalizeTemplates(data) {
 		var out = [];
@@ -798,7 +806,7 @@
 			out.push({
 				title: item.title,
 				description: typeof item.description === 'string' ? item.description : '',
-				content: item.content
+				content: item.content.replace(TRAILING_EMPTY_BLOCK, '')
 			});
 		}
 		if (Object.prototype.toString.call(data) === '[object Array]') data.forEach(push);

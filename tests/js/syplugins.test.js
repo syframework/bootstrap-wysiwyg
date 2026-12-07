@@ -1047,6 +1047,22 @@ describe('insert line (selection frame)', () => {
 		expect(menuLabels()).not.toContain('Modèle…');
 	});
 
+	it('drops the CKEditor-era trailing filler paragraph of a snippet', async () => {
+		await boot(sy, trailing, {}, {
+			templates: [{title: 'Deux colonnes', content: '<div class="row"><div class="col">a</div></div><p>&nbsp;</p>'}],
+		});
+
+		const paragraph = editor.getBody().querySelector('p');
+		select(paragraph);
+		editor.buttons.sytemplate.onAction();
+		await flush();
+
+		editor.dialogs[0].onSubmit({getData: () => ({template: '0'}), close: () => {}});
+
+		const nodes = blocks();
+		expect(nodes.map((node) => node.tagName)).toEqual(['P', 'DIV', 'DIV']);
+	});
+
 	it('inserts a component at the aimed point, below the trailing block', async () => {
 		stubRender();
 		await boot(sy, trailing);
