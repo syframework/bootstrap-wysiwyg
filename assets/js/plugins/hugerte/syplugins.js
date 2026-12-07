@@ -599,13 +599,13 @@
 	// A parent that cannot hold block children: climbing further is required.
 	var INSERT_PHRASING = /^(P|H[1-6]|A|SPAN|LI|TD|TH|DT|DD|FIGCAPTION|PRE|BUTTON|LABEL|SUMMARY|STRONG|EM|B|I|U|S|CODE|SMALL|SUB|SUP)$/;
 
-	var INSERT_CSS = '.sy-insert-frame{position:fixed;z-index:1590;display:none;pointer-events:none;'
+	var INSERT_CSS = '.sy-insert-frame{position:fixed;z-index:990;display:none;pointer-events:none;'
 		+ 'border-radius:.3rem;box-shadow:0 0 0 1px rgba(17,24,39,.28)}'
 		+ '.sy-insert-frame[data-visible="1"]{display:block}'
-		+ '.sy-insert-line{position:fixed;z-index:1591;display:none;height:2px;border-radius:1px;'
+		+ '.sy-insert-line{position:fixed;z-index:991;display:none;height:2px;border-radius:1px;'
 		+ 'background:#111827;pointer-events:none}'
 		+ '.sy-insert-line[data-visible="1"]{display:block}'
-		+ '.sy-insert-add{position:fixed;z-index:1600;display:none;align-items:center;justify-content:center;'
+		+ '.sy-insert-add{position:fixed;z-index:995;display:none;align-items:center;justify-content:center;'
 		+ 'width:24px;height:24px;padding:0;border:0;border-radius:50%;'
 		+ 'background:rgba(243,244,246,.86);color:#111827;cursor:pointer;'
 		+ 'font:400 16px/1 system-ui,sans-serif;'
@@ -613,7 +613,7 @@
 		+ 'transition:background-color .12s ease}'
 		+ '.sy-insert-add[data-visible="1"]{display:flex}'
 		+ '.sy-insert-add:hover{background:#e5e7eb}'
-		+ '.sy-insert-up{position:fixed;z-index:1601;display:none;align-items:center;justify-content:center;'
+		+ '.sy-insert-up{position:fixed;z-index:996;display:none;align-items:center;justify-content:center;'
 		+ 'width:20px;height:20px;padding:0;border:0;border-radius:50%;'
 		+ 'background:rgba(243,244,246,.82);color:#6b7280;cursor:pointer;'
 		+ 'font:400 11px/1 system-ui,sans-serif;'
