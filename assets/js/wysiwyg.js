@@ -962,6 +962,8 @@
 		if (Object.keys(context.renderedComponents).length > 0) return true;
 		// The insertion frame and its "+" buttons live in `syplugins` too.
 		if (options.insertLine) return true;
+		// The `sytemplate` toolbar button (dialog + preview) as well.
+		if (options.templates || options.templatesJson.length > 0) return true;
 		return options.extraPlugins.some(function (name) {
 			return name === 'sycomponent' || name === 'sytranslate' || name === 'sywidget' || name === 'creatediv';
 		});
@@ -1040,6 +1042,12 @@
 				config.sy = {
 					// Ghost block between blocks / after the last one.
 					insertLine: options.insertLine === true,
+					// Snippets as the editor will see them: an inline array (the
+					// engine read `templates-json`) or the URL a consumer set.
+					// HugeRTE only registers the `templates` option when the
+					// native `template` plugin is loaded, so the plugin cannot
+					// rely on `options.get('templates')`.
+					templates: config.templates === undefined ? null : clone(config.templates),
 					components: clone(options.components),
 					slots: clone(context.componentSlots),
 					rendered: clone(context.renderedComponents),

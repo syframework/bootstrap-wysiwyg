@@ -985,6 +985,46 @@ describe('insert line (selection frame)', () => {
 		expect(nodes[2].getAttribute('data-sycomponent')).toBe('Contact');
 	});
 
+	it('registers a template button whose dialog previews and inserts', async () => {
+		await boot(sy, trailing, {}, {
+			templates: [
+				{title: 'Encart', content: '<div class="alert alert-info">Encart</div>'},
+				{title: 'Deux colonnes', content: '<div class="row"></div>'},
+			],
+		});
+
+		const button = editor.buttons.sytemplate;
+		expect(button).toBeTruthy();
+		expect(button.icon).toBe('template');
+
+		button.onAction();
+		await flush();
+
+		const dialog = editor.dialogs[0];
+		expect(dialog.title).toBe('Insérer un modèle');
+		const field = dialog.body.items[0];
+		expect(field.type).toBe('selectbox');
+		expect(field.items.map((item) => item.text)).toEqual(['Encart', 'Deux colonnes']);
+		// The preview panel exists in the body the dialog gets.
+		expect(dialog.body.items[1].html).toContain('sy-template-preview');
+
+		const paragraph = editor.getBody().querySelector('p');
+		select(paragraph);
+
+		const closed = vi.fn();
+		dialog.onSubmit({getData: () => ({template: '1'}), close: closed});
+
+		expect(closed).toHaveBeenCalled();
+		const nodes = blocks();
+		expect(nodes[0]).toBe(paragraph);
+		expect(nodes[1].className).toBe('row');
+	});
+
+	it('does not register the template button without templates', async () => {
+		await boot(sy, trailing);
+		expect(editor.buttons.sytemplate).toBeUndefined();
+	});
+
 	it('flattens named template lists', async () => {
 		await boot(sy, trailing, {}, {
 			templates: [{name: 'article', templates: [{title: 'Deux colonnes', content: '<div class="row"></div>'}]}],

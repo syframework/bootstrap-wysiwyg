@@ -734,9 +734,51 @@
 	 * Each entry inserts at `anchor`, so the block lands where the pointer is,
 	 * not at the caret position of the moment.
 	 */
-	/** Raw `templates` param: inline lists (engine) or a URL. */
+	/** Can `parent` receive a new block sibling? */
+	function acceptsBlocks(parent) {
+		if (!parent || parent.nodeType !== 1) return false;
+		if (INSERT_PHRASING.test(parent.tagName)) return false;
+		if (parent.closest && parent.closest('[data-mce-bogus]')) return false;
+		if (parent.closest && (parent.closest('[data-sycomponent]') || parent.closest('[data-sylock="html"]'))) return false;
+		return true;
+	}
+
+	/**
+	 * Deepest block around `node`.
+	 *
+	 * A paragraph inside a Bootstrap column is the reference, not the
+	 * enclosing `.row`: a new block belongs *in the column*. The author climbs
+	 * to the column or the row with the corner button when that is what they
+	 * want (`.row > .col` is a common case).
+	 */
+	function blockOf(editor, node) {
+		var root = editor.getBody();
+		if (!root || !node) return null;
+		if (node.nodeType === 3) node = node.parentNode;
+		if (!node || node.nodeType !== 1 || node === root || !root.contains(node)) return null;
+		if (node.closest && node.closest('[data-mce-bogus]')) return null;
+		var element = node;
+		while (element && element !== root) {
+			if (element.matches && element.matches(INSERT_SELECTOR) && acceptsBlocks(element.parentNode)) return element;
+			element = element.parentNode;
+		}
+		return null;
+	}
+
+	/**
+	 * Raw `templates` param: inline lists (engine) or a URL.
+	 *
+	 * The engine sends the resolved value in `sy.templates`. HugeRTE only
+	 * registers the `templates` option when the native `template` plugin is
+	 * loaded, so the fallbacks are for consumers that keep that plugin.
+	 */
 	function templatesParam(editor) {
-		if (editor.options && typeof editor.options.get === 'function') return editor.options.get('templates');
+		var sy = settings(editor);
+		if (sy.templates !== undefined && sy.templates !== null) return sy.templates;
+		if (editor.options && typeof editor.options.get === 'function') {
+			var value = editor.options.get('templates');
+			if (value !== undefined) return value;
+		}
 		if (typeof editor.getParam === 'function') return editor.getParam('templates');
 		return null;
 	}
@@ -829,6 +871,151 @@
 	function dispatchChange(editor) {
 		if (typeof editor.dispatch === 'function') editor.dispatch('change');
 		else if (typeof editor.fire === 'function') editor.fire('change');
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Template dialog (toolbar `sytemplate`)
+	 *
+	 * The native dialog renders its preview in an iframe that only loads the
+	 * editor skin: the site CSS is missing. `content_css` would fix the
+	 * preview but HugeRTE also injects those links in the page for inline
+	 * editors, i.e. the site CSS loaded twice.
+	 *
+	 * This dialog owns its preview: the page `<link>` / `<style>` tags are
+	 * cloned **inside the iframe only**, so Bootstrap and the theme apply to
+	 * the snippet and never touch the page again.
+	 * ------------------------------------------------------------------ */
+
+	/** `<link>` / `<style>` tags of the page, for the preview iframe head. */
+	function pageStyleTags(editor) {
+		var doc = editor.getDoc();
+		if (!doc || !doc.querySelectorAll) return '';
+		var seen = {};
+		var out = '';
+		Array.prototype.forEach.call(doc.querySelectorAll('link[rel~="stylesheet"]'), function (link) {
+			var href = link.href;
+			if (!href || seen[href]) return;
+			seen[href] = true;
+			out += '<link rel="stylesheet" href="' + escapeAttribute(href) + '">';
+		});
+		Array.prototype.forEach.call(doc.querySelectorAll('style'), function (style) {
+			// Our own insertion CSS has no business in a snippet preview.
+			if (style.id === INSERT_STYLE_ID) return;
+			var css = style.textContent || '';
+			if (css !== '') out += '<style>' + css + '</style>';
+		});
+		return out;
+	}
+
+	/** Write `html` in the preview iframe, with the page stylesheets cloned. */
+	function renderTemplatePreview(editor, frame, html) {
+		var doc = frame && frame.contentDocument;
+		if (!doc) return;
+		doc.open();
+		doc.write('<!DOCTYPE html><html><head>' + pageStyleTags(editor)
+			+ '<style>html,body{margin:0;padding:12px;box-sizing:border-box}'
+			+ 'body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px}'
+			+ 'img{max-width:100%;height:auto}</style></head><body>' + html + '</body></html>');
+		doc.close();
+	}
+
+	/** The preview iframe of the dialog currently open. */
+	function previewFrame(win) {
+		var element = win && typeof win.getEl === 'function' ? win.getEl() : null;
+		var scope = element || (typeof document !== 'undefined' ? document : null);
+		return scope && scope.querySelector ? scope.querySelector('.sy-template-preview iframe') : null;
+	}
+
+	/** Insert a snippet after the block holding the caret. */
+	function insertTemplateAtCaret(editor, item) {
+		if (!item) return null;
+		var node = editor.selection && typeof editor.selection.getNode === 'function' ? editor.selection.getNode() : null;
+		var block = blockOf(editor, node);
+		var root = editor.getBody();
+		var anchor = block ? afterAnchor(block) : (root ? {parent: root, before: null} : null);
+		return insertHtmlAt(editor, anchor, item.content);
+	}
+
+	function openTemplateDialog(editor) {
+		loadTemplates(editor).then(function (list) {
+			if (list.length === 0) {
+				report(editor, 'Aucun modèle disponible');
+				return;
+			}
+
+			var items = list.map(function (item, index) {
+				return {text: item.title, value: String(index)};
+			});
+			var current = list[0];
+
+			function selected(api) {
+				var value = Number(api.getData().template);
+				return list[value] || current;
+			}
+
+			var win = editor.windowManager.open({
+				title: 'Insérer un modèle',
+				size: 'large',
+				body: {
+					type: 'panel',
+					items: [
+						{type: 'selectbox', name: 'template', label: 'Modèle', items: items},
+						{
+							type: 'htmlpanel',
+							html: '<div class="sy-template-preview" style="margin-top:.6rem">'
+								+ '<iframe title="Aperçu du modèle" style="display:block;width:100%;height:360px;'
+								+ 'border:1px solid rgba(17,24,39,.16);border-radius:.4rem;background:#fff"></iframe>'
+								+ '</div>'
+						}
+					]
+				},
+				buttons: [
+					{type: 'cancel', name: 'cancel', text: 'Annuler'},
+					{type: 'submit', name: 'insert', text: 'Insérer', primary: true}
+				],
+				initialData: {template: '0'},
+				onChange: function (api, details) {
+					if (details && details.name && details.name !== 'template') return;
+					current = selected(api);
+					var frame = previewFrame(win);
+					if (frame) renderTemplatePreview(editor, frame, current.content);
+				},
+				onSubmit: function (api) {
+					var item = selected(api);
+					api.close();
+					insertTemplateAtCaret(editor, item);
+				}
+			});
+
+			// The iframe is in the DOM as soon as the dialog is drawn.
+			var frame = previewFrame(win);
+			if (frame) renderTemplatePreview(editor, frame, current.content);
+			else {
+				setTimeout(function () {
+					var later = previewFrame(win);
+					if (later) renderTemplatePreview(editor, later, current.content);
+				}, 0);
+			}
+		});
+	}
+
+	/** Toolbar button: snippets with a live preview, styled by the site CSS. */
+	function registerTemplates(editor) {
+		var raw = templatesParam(editor);
+		var has = (typeof raw === 'string' && raw !== '') ||
+			(Object.prototype.toString.call(raw) === '[object Array]' && raw.length > 0);
+		if (!has) return;
+
+		var registry = editor.ui && editor.ui.registry;
+		if (!registry || typeof registry.addButton !== 'function') return;
+		registerIcons(registry);
+
+		var spec = {tooltip: 'Insérer un modèle', onAction: function () {
+			openTemplateDialog(editor);
+		}};
+		if (typeof registry.addIcon === 'function') spec.icon = 'template';
+		else spec.text = 'Modèle';
+		registry.addButton('sytemplate', spec);
 	}
 
 	function insertEntries(editor, anchor, origin) {
@@ -979,34 +1166,9 @@
 			hideLine();
 		}
 
-		/** Can `parent` receive a new block sibling? */
-		function acceptsBlocks(parent) {
-			if (!parent || parent.nodeType !== 1) return false;
-			if (INSERT_PHRASING.test(parent.tagName)) return false;
-			if (parent.closest && parent.closest('[data-mce-bogus]')) return false;
-			if (parent.closest && (parent.closest('[data-sycomponent]') || parent.closest('[data-sylock="html"]'))) return false;
-			return true;
-		}
-
-		/**
-		 * Deepest block around `node`.
-		 *
-		 * A paragraph inside a Bootstrap column is the reference, not the
-		 * enclosing `.row`: the "+" must add a block *in the column*. The
-		 * author climbs to the column or the row with the corner button when
-		 * that is what they want (`.row > .col` is a common case).
-		 */
-		function blockOf(node) {
-			if (!node) return null;
-			if (node.nodeType === 3) node = node.parentNode;
-			if (!node || node.nodeType !== 1 || node === root || !root.contains(node)) return null;
-			if (node.closest && node.closest('[data-mce-bogus]')) return null;
-			var element = node;
-			while (element && element !== root) {
-				if (element.matches && element.matches(INSERT_SELECTOR) && acceptsBlocks(element.parentNode)) return element;
-				element = element.parentNode;
-			}
-			return null;
+		/** Deepest block around `node` (module helper, see `blockOf`). */
+		function blockOfNode(node) {
+			return blockOf(editor, node);
 		}
 
 		/** Frame `block`, with one "+" on each horizontal edge and the level button. */
@@ -1078,7 +1240,7 @@
 				return;
 			}
 			var node = editor.selection && typeof editor.selection.getNode === 'function' ? editor.selection.getNode() : null;
-			var block = blockOf(node);
+			var block = blockOfNode(node);
 			if (!block) {
 				hide();
 				return;
@@ -1211,7 +1373,7 @@
 			before: before,
 			after: after,
 			up: up,
-			blockOf: blockOf,
+			blockOf: blockOfNode,
 			block: function () {
 				return current;
 			},
@@ -1957,6 +2119,7 @@
 		registerDiv(editor);
 		registerComponents(editor, sy);
 		registerTranslation(editor, sy);
+		registerTemplates(editor);
 	}
 
 	window.hugerte.PluginManager.add('syplugins', initialize);
