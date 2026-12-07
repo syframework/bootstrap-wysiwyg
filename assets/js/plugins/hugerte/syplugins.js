@@ -599,24 +599,24 @@
 	var INSERT_PHRASING = /^(P|H[1-6]|A|SPAN|LI|TD|TH|DT|DD|FIGCAPTION|PRE|BUTTON|LABEL|SUMMARY|STRONG|EM|B|I|U|S|CODE|SMALL|SUB|SUP)$/;
 
 	var INSERT_CSS = '.sy-insert-frame{position:fixed;z-index:1590;display:none;pointer-events:none;'
-		+ 'border-radius:.35rem;box-shadow:0 0 0 1px rgba(17,24,39,.2),0 0 0 4px rgba(17,24,39,.045)}'
+		+ 'border-radius:.3rem;box-shadow:0 0 0 1px rgba(17,24,39,.28)}'
 		+ '.sy-insert-frame[data-visible="1"]{display:block}'
-		+ '.sy-insert-line{position:fixed;z-index:1591;display:none;height:2px;border-radius:2px;'
+		+ '.sy-insert-line{position:fixed;z-index:1591;display:none;height:2px;border-radius:1px;'
 		+ 'background:#111827;pointer-events:none}'
 		+ '.sy-insert-line[data-visible="1"]{display:block}'
 		+ '.sy-insert-add{position:fixed;z-index:1600;display:none;align-items:center;justify-content:center;'
-		+ 'width:24px;height:24px;padding:0;border:1px solid rgba(17,24,39,.16);border-radius:50%;'
-		+ 'background:#fff;color:#4b5563;cursor:pointer;'
-		+ 'font:400 17px/1 system-ui,sans-serif;box-shadow:0 1px 2px rgba(17,24,39,.14)}'
+		+ 'width:24px;height:24px;padding:0;border:0;border-radius:50%;background:#111827;color:#fff;'
+		+ 'cursor:pointer;font:400 16px/1 system-ui,sans-serif;'
+		+ 'transition:background-color .12s ease}'
 		+ '.sy-insert-add[data-visible="1"]{display:flex}'
-		+ '.sy-insert-add:hover{border-color:rgba(17,24,39,.42);color:#111827}'
-		+ '.sy-insert-add:focus-visible,.sy-insert-up:focus-visible{outline:2px solid rgba(17,24,39,.35);outline-offset:2px}'
+		+ '.sy-insert-add:hover{background:#4b5563}'
 		+ '.sy-insert-up{position:fixed;z-index:1601;display:none;align-items:center;justify-content:center;'
-		+ 'width:18px;height:18px;padding:0;border:1px solid rgba(17,24,39,.16);border-radius:50%;'
-		+ 'background:#fff;color:#6b7280;cursor:pointer;'
-		+ 'font:400 11px/1 system-ui,sans-serif;box-shadow:0 1px 2px rgba(17,24,39,.12)}'
+		+ 'width:20px;height:20px;padding:0;border:0;border-radius:50%;background:#e5e7eb;color:#111827;'
+		+ 'cursor:pointer;font:400 11px/1 system-ui,sans-serif;'
+		+ 'transition:background-color .12s ease}'
 		+ '.sy-insert-up[data-visible="1"]{display:flex}'
-		+ '.sy-insert-up:hover{border-color:rgba(17,24,39,.42);color:#111827}';
+		+ '.sy-insert-up:hover{background:#d1d5db}'
+		+ '.sy-insert-add:focus-visible,.sy-insert-up:focus-visible{outline:2px solid rgba(17,24,39,.45);outline-offset:2px}';
 
 	function insertLineEnabled(editor) {
 		return settings(editor).insertLine === true;
@@ -882,39 +882,44 @@
 			frame.style.height = Math.round(rect.height) + 'px';
 			show(frame, true);
 
-			// No margin to spare (narrow column, phone): sit on the block edge.
-			var left = Math.round(rect.left - INSERT_ADD_SIZE - 8);
-			if (left < 4) left = Math.round(rect.left + 4);
-			var top = Math.round(rect.top - INSERT_ADD_SIZE / 2);
-			var bottom = Math.round(rect.bottom - INSERT_ADD_SIZE / 2);
-			// A one line block is barely taller than one "+": keep the two
-			// buttons apart instead of letting them overlap.
+			// Each "+" straddles its edge, centred on the block width: half in,
+			// half out.
+			var view_width = (doc.documentElement && doc.documentElement.clientWidth) || view.innerWidth || 0;
+			var nested = block.parentNode && block.parentNode !== root;
+			// The "+" is dead centred on the edge; the level button sits just
+			// to its left, still on the same line.
+			var centre_left = Math.round(rect.left + rect.width / 2 - INSERT_ADD_SIZE / 2);
+			if (centre_left < 4) centre_left = 4;
+			if (view_width && centre_left + INSERT_ADD_SIZE > view_width - 4) centre_left = view_width - INSERT_ADD_SIZE - 4;
+
+			var half = Math.round(INSERT_ADD_SIZE / 2);
+			var top = Math.round(rect.top - half);
+			var bottom = Math.round(rect.bottom - half);
+			// A one line block is barely taller than one "+": slide the buttons
+			// outwards instead of letting them cover the text.
 			if (bottom < top + INSERT_ADD_SIZE + 4) {
-				var middle = rect.top + rect.height / 2;
-				top = Math.round(middle - INSERT_ADD_SIZE - 2);
-				bottom = Math.round(middle + 2);
+				top = Math.round(rect.top - INSERT_ADD_SIZE + 4);
+				bottom = Math.round(rect.bottom - 4);
 			}
 			if (top < 2) top = 2;
 			if (height && bottom + INSERT_ADD_SIZE > height - 2) bottom = height - INSERT_ADD_SIZE - 2;
-			before.style.left = left + 'px';
+
+			before.style.left = centre_left + 'px';
 			before.style.top = top + 'px';
-			after.style.left = left + 'px';
+			after.style.left = centre_left + 'px';
 			after.style.top = bottom + 'px';
 			show(before, true);
 			show(after, true);
 
-			// Nested block: a small "one level up" button stacked above the top
-			// "+", in the margin, so `.col > p` can climb to `.col`, then to
-			// `.row`. It never covers the content.
-			var nested = block.parentNode && block.parentNode !== root;
+			// Nested block: a small "one level up" button beside the top "+",
+			// so `.col > p` can climb to `.col`, then to `.row`.
 			if (nested) {
-				var upLeft = Math.round(left + (INSERT_ADD_SIZE - INSERT_UP_SIZE) / 2);
-				var upTop = Math.round(top - INSERT_UP_SIZE - 4);
-				if (upTop < 2) upTop = Math.round(bottom + INSERT_ADD_SIZE + 4);
-				up.style.left = upLeft + 'px';
-				up.style.top = upTop + 'px';
+				var up_left = centre_left - INSERT_UP_SIZE - 4;
+				if (up_left < 2) up_left = centre_left + INSERT_ADD_SIZE + 4;
+				up.style.left = up_left + 'px';
+				up.style.top = Math.round(rect.top - INSERT_UP_SIZE / 2) + 'px';
 			}
-			show(up, !!nested);
+			show(up, nested);
 		}
 
 		/** Preview where the block will land when hovering one of the "+". */
