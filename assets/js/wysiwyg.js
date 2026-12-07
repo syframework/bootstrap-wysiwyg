@@ -896,6 +896,7 @@
 			attach: function (instance) {
 				editor = instance;
 				adapter.raw = instance;
+				capContentOverlays(instance);
 				wire();
 				if (destroyed) adapter.destroy();
 				return adapter;
@@ -1011,6 +1012,32 @@
 		var current = typeof config.plugins === 'string' ? config.plugins.trim() : '';
 		if (current.split(/[\s,]+/).indexOf(name) !== -1) return;
 		config.plugins = current === '' ? name : current + ' ' + name;
+	}
+
+	/**
+	 * HugeRTE draws its in-content overlays above every consumer chrome:
+	 * image resize handles at `z-index: 1298`, the drag backdrop / clone /
+	 * helper at `10000-10002` — i.e. over the sticky toolbar of the article
+	 * (`1001`), over the CMS topbar (`2000`) and over the dialog wrap
+	 * (`1100`). They are capped below all of those, just above the content.
+	 *
+	 * A consumer that stacks its own bars differently only has to stay above
+	 * `990` (see `syplugins.js`, whose insertion frame uses `990-996`).
+	 */
+	var CHROME_STYLE_ID = 'sy-wysiwyg-chrome';
+	var CHROME_CSS = '.mce-content-body div.mce-resizehandle{z-index:990 !important}'
+		+ '.mce-content-body .mce-resize-backdrop{z-index:980 !important}'
+		+ '.mce-content-body .mce-clonedresizable{z-index:981 !important}'
+		+ '.mce-content-body .mce-resize-helper{z-index:982 !important}';
+
+	function capContentOverlays(editor) {
+		var doc = typeof editor.getDoc === 'function' ? editor.getDoc() : null;
+		if (!doc || !doc.head || doc.getElementById(CHROME_STYLE_ID)) return;
+		var style = doc.createElement('style');
+		style.id = CHROME_STYLE_ID;
+		style.setAttribute('data-mce-bogus', 'all');
+		style.textContent = CHROME_CSS;
+		doc.head.appendChild(style);
 	}
 
 	var hugerteDriver = {

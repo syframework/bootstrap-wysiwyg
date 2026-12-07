@@ -248,6 +248,20 @@ describe('sy plugins (Lot 3)', () => {
 		expect(init.toolbar).toBe('bold | link');
 	});
 
+	it('caps the in-content overlays below the consumer chrome', async () => {
+		document.head.querySelectorAll('#sy-wysiwyg-chrome').forEach((el) => el.remove());
+		const {instance} = start();
+		await instance.start();
+		await flush();
+
+		const style = document.head.querySelector('#sy-wysiwyg-chrome');
+		expect(style).toBeTruthy();
+		expect(style.textContent).toContain('div.mce-resizehandle{z-index:990');
+		expect(style.textContent).toContain('.mce-resize-backdrop{z-index:980');
+		// One stylesheet per page, even with several instances.
+		expect(document.head.querySelectorAll('#sy-wysiwyg-chrome').length).toBe(1);
+	});
+
 	it('adds the sytranslate button only when there is something to edit', async () => {
 		const withDict = start({
 			translations: {greeting: 'Bonjour'},
