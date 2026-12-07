@@ -118,6 +118,10 @@ class Config {
 			// left, center, right, justify: Bootstrap classes instead of the
 			// inline `style` that `HtmlSanitizer` drops on save.
 			'alignClasses'    => self::alignClasses($raw),
+			// HugeRTE toolbar overflow: `sliding` (default, a `…` button whose
+			// drawer floats over the content), `wrap` (rows that grow the bar
+			// in flow), `scrolling` or `floating`.
+			'toolbarMode'     => self::toolbarMode($raw),
 
 			// Components
 			'components' => $components,
@@ -131,6 +135,22 @@ class Config {
 			'autosave'        => self::autosave($raw),
 			'assets'          => $assets,
 		]);
+	}
+
+	/**
+	 * `toolbar-mode`: a HugeRTE `toolbar_mode` value, or null for its default.
+	 *
+	 * @param array $raw
+	 * @return string|null
+	 */
+	private static function toolbarMode(array $raw) {
+		$mode = self::nullableString($raw, 'toolbar-mode');
+		if ($mode === null) return null;
+		$allowed = ['floating', 'sliding', 'scrolling', 'wrap'];
+		if (!in_array($mode, $allowed, true)) {
+			throw new InvalidArgumentException('toolbar-mode must be one of: ' . implode(', ', $allowed));
+		}
+		return $mode;
 	}
 
 	/**

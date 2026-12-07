@@ -1499,7 +1499,16 @@
 	}
 
 	function registerTranslation(editor, sy) {
-		if (!sy.translations || typeof sy.translations !== 'object') return;
+		// No dictionary and no endpoint: the button would only open an empty
+		// dialog (the article editor, for instance, has no placeholder).
+		var values = sy.translations;
+		var hasKeys = false;
+		if (values && typeof values === 'object') {
+			for (var key in values) {
+				if (Object.prototype.hasOwnProperty.call(values, key)) { hasKeys = true; break; }
+			}
+		}
+		if (!hasKeys && (typeof sy.translateUrl !== 'string' || sy.translateUrl === '')) return;
 		var text = labels(editor);
 
 		var registry = editor.ui.registry;

@@ -81,6 +81,7 @@
 		imageStripStyle: false,
 		blocksIndent: false,
 		insertLine: false,
+		toolbarMode: null,
 		alignClasses: [],
 		components: {
 			enabled: false,
@@ -953,6 +954,23 @@
 		return adapter;
 	}
 
+	/**
+	 * `true` when the content carries translations the dialog can edit.
+	 *
+	 * An empty dictionary is not enough: `sytranslate` would then register a
+	 * dead button (the article editor has no placeholders at all).
+	 */
+	function hasTranslations(options) {
+		var values = options.translations;
+		if (values && typeof values === 'object') {
+			for (var key in values) {
+				if (Object.prototype.hasOwnProperty.call(values, key)) return true;
+			}
+		}
+		// A consumer that only posts new placeholders still needs the button.
+		return typeof options.translateUrl === 'string' && options.translateUrl !== '';
+	}
+
 	/** `true` when a consumer asked for one of the `sy*` features. */
 	function wantsSyPlugins(options, context) {
 		if (options.components.enabled) return true;
@@ -1061,7 +1079,7 @@
 					config.external_plugins = config.external_plugins || {};
 					if (config.external_plugins.syplugins === undefined) config.external_plugins.syplugins = url;
 					appendPlugin(config, 'syplugins');
-					if (typeof config.toolbar === 'string' && !/(^|[\s,])sytranslate([\s,]|$)/.test(config.toolbar)) {
+					if (hasTranslations(options) && typeof config.toolbar === 'string' && !/(^|[\s,])sytranslate([\s,]|$)/.test(config.toolbar)) {
 						config.toolbar += ' | sytranslate';
 					}
 				}
@@ -1093,6 +1111,15 @@
 					}
 				});
 				if (Object.keys(formats).length > 0) config.formats = formats;
+			}
+
+			// Toolbar overflow: `sliding` (HugeRTE's default) hides the excess
+			// items behind a `…` button whose drawer is absolutely
+			// positioned: it covers the top of the content. `wrap` grows the
+			// bar in flow instead, so a sticky container pushes the content
+			// down and nothing is ever hidden.
+			if (config.toolbar_mode === undefined && options.toolbarMode) {
+				config.toolbar_mode = options.toolbarMode;
 			}
 
 			if (config.promotion === undefined) config.promotion = false;

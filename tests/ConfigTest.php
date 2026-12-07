@@ -88,6 +88,18 @@ class ConfigTest extends TestCase {
 		$this->assertFalse($config['blocksIndent']);
 	}
 
+	/** `toolbar-mode`: HugeRTE `toolbar_mode`, null when the consumer is silent. */
+	public function testToolbarModeOption() {
+		$this->assertNull(Config::resolve($this->options([]))->toArray()['toolbarMode']);
+		$this->assertSame('wrap', Config::resolve($this->options(['toolbar-mode' => 'wrap']))->toArray()['toolbarMode']);
+	}
+
+	public function testToolbarModeRejectsAnUnknownValue() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('toolbar-mode');
+		Config::resolve($this->options(['toolbar-mode' => 'sticky']));
+	}
+
 	public function testAlignClassesRejectsMoreThanFourEntries() {
 		$this->expectException(InvalidArgumentException::class);
 		$this->expectExceptionMessage('align-classes');

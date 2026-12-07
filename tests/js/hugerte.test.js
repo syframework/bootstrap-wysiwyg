@@ -244,7 +244,27 @@ describe('sy plugins (Lot 3)', () => {
 		expect(init.external_plugins.syplugins).toContain('/assets/js/plugins/hugerte/syplugins.js');
 		expect(init.sy.components.enabled).toBe(true);
 		expect(init.sy.slots).toEqual({});
-		expect(init.toolbar).toBe('bold | link | sytranslate');
+		// No translations on this page: no dead « Traduire » button.
+		expect(init.toolbar).toBe('bold | link');
+	});
+
+	it('adds the sytranslate button only when there is something to edit', async () => {
+		const withDict = start({
+			translations: {greeting: 'Bonjour'},
+			config: {toolbar: 'bold | link'},
+		});
+		await withDict.instance.start();
+		await flush();
+
+		const withUrl = start({
+			translateUrl: '/editor/content/translate',
+			config: {toolbar: 'bold | link'},
+		});
+		await withUrl.instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.toolbar).toBe('bold | link | sytranslate');
+		expect(hugerte.__calls[1].init.toolbar).toBe('bold | link | sytranslate');
 	});
 
 	it('passes the translations, the endpoint and the labels', async () => {
