@@ -566,39 +566,48 @@
 	}
 
 	/* ---------------------------------------------------------------------
-	 * Insertion affordances: gutter "+" and end-of-content bar
+	 * Insertion affordances: framed selection and end-of-content bar
 	 *
-	 * CKEditor 4's magicline drew a red line between blocks, and the first
-	 * version of this plugin painted a placeholder *in the flow*: both pushed
-	 * the content around, appeared on every hover and stayed hard to aim.
+	 * CKEditor 4's magicline drew a red line between blocks, the first version
+	 * of this plugin painted a placeholder in the flow, the second a "+" on
+	 * hover: the flow moved under the pointer and the affordance showed up
+	 * while reading.
 	 *
-	 * Two minimalist affordances replace them, and neither ever touches the
-	 * flow while the pointer moves:
-	 *  - a round "+" in the left gutter of the hovered block (Notion /
-	 *    Gutenberg style): it opens the insertion menu and adds a block
-	 *    *after* that block;
-	 *  - a discreet "Ajouter un bloc" bar after the last block, always there,
-	 *    so a trailing component can be followed without aiming at a band.
+	 * What remains now follows the selection, never the pointer:
+	 *  - the block holding the caret (or the clicked component) is framed, so
+	 *    the author sees what a new block would sit next to;
+	 *  - a round "+" sits on its top edge and another on its bottom edge, both
+	 *    in the left margin: they open the insertion menu and add a block
+	 *    *before* / *after* that block. Hovering one previews the insertion
+	 *    line;
+	 *  - a discreet "Ajouter un bloc" bar closes the content, always there, so
+	 *    a trailing component can be followed without selecting anything.
 	 *
-	 * Both are `contenteditable=false` + `data-mce-bogus`: HugeRTE never
-	 * serializes them, so `getContent()` stays clean.
+	 * Everything is `contenteditable=false` + `data-mce-bogus`, lives outside
+	 * the editable body, and never reaches `getContent()`.
 	 * ------------------------------------------------------------------ */
 
 	var INSERT_STYLE_ID = 'sy-insert-style';
-	var INSERT_GUTTER_CLASS = 'sy-insert-gutter';
+	var INSERT_FRAME_CLASS = 'sy-insert-frame';
+	var INSERT_LINE_CLASS = 'sy-insert-line';
+	var INSERT_ADD_CLASS = 'sy-insert-add';
 	var INSERT_END_CLASS = 'sy-insert-end';
-	var INSERT_GUTTER_SIZE = 24;    // px, the round "+" diameter
-	var INSERT_GUTTER_DELAY = 140;  // hover delay before the "+" appears
+	var INSERT_ADD_SIZE = 24;    // px, the round "+" diameter
 	var INSERT_SELECTOR = 'p,div,h1,h2,h3,h4,h5,h6,ul,ol,table,blockquote,figure,pre';
 
-	var INSERT_CSS = '.sy-insert-gutter{position:fixed;z-index:1600;display:flex;align-items:center;'
-		+ 'justify-content:center;width:24px;height:24px;padding:0;border:1px solid rgba(17,24,39,.16);'
-		+ 'border-radius:50%;background:#fff;color:#4b5563;cursor:pointer;'
-		+ 'font:400 17px/1 system-ui,sans-serif;box-shadow:0 1px 2px rgba(17,24,39,.14);'
-		+ 'opacity:0;pointer-events:none;transition:opacity .12s ease,border-color .12s ease,color .12s ease}'
-		+ '.sy-insert-gutter[data-visible="1"]{opacity:1;pointer-events:auto}'
-		+ '.sy-insert-gutter:hover{border-color:rgba(17,24,39,.42);color:#111827}'
-		+ '.sy-insert-gutter:focus-visible{outline:2px solid rgba(17,24,39,.35);outline-offset:2px}'
+	var INSERT_CSS = '.sy-insert-frame{position:fixed;z-index:1590;display:none;pointer-events:none;'
+		+ 'border-radius:.35rem;box-shadow:0 0 0 1px rgba(17,24,39,.2),0 0 0 4px rgba(17,24,39,.045)}'
+		+ '.sy-insert-frame[data-visible="1"]{display:block}'
+		+ '.sy-insert-line{position:fixed;z-index:1591;display:none;height:2px;border-radius:2px;'
+		+ 'background:#111827;pointer-events:none}'
+		+ '.sy-insert-line[data-visible="1"]{display:block}'
+		+ '.sy-insert-add{position:fixed;z-index:1600;display:none;align-items:center;justify-content:center;'
+		+ 'width:24px;height:24px;padding:0;border:1px solid rgba(17,24,39,.16);border-radius:50%;'
+		+ 'background:#fff;color:#4b5563;cursor:pointer;'
+		+ 'font:400 17px/1 system-ui,sans-serif;box-shadow:0 1px 2px rgba(17,24,39,.14)}'
+		+ '.sy-insert-add[data-visible="1"]{display:flex}'
+		+ '.sy-insert-add:hover{border-color:rgba(17,24,39,.42);color:#111827}'
+		+ '.sy-insert-add:focus-visible{outline:2px solid rgba(17,24,39,.35);outline-offset:2px}'
 		+ '.sy-insert-end{display:flex;align-items:center;gap:.4rem;width:100%;box-sizing:border-box;'
 		+ 'margin:.75rem 0 0;padding:.32rem .55rem;border:1px dashed rgba(17,24,39,.1);border-radius:.45rem;'
 		+ 'background:transparent;color:#9ca3af;cursor:pointer;user-select:none;'
@@ -776,17 +785,31 @@
 		if (!doc || !root) return null;
 		insertStyle(editor);
 
-		// The "+" lives in the page, not in the editable body: it must never
-		// take part in the content, the selection or the undo stack.
-		var gutter = doc.createElement('button');
-		gutter.type = 'button';
-		gutter.className = INSERT_GUTTER_CLASS;
-		gutter.setAttribute('aria-label', 'Ajouter un bloc après');
-		gutter.setAttribute('contenteditable', 'false');
-		gutter.setAttribute('data-mce-bogus', 'all');
-		gutter.setAttribute('data-visible', '0');
-		gutter.textContent = '+';
-		doc.body.appendChild(gutter);
+		function overlay(tag, className, content) {
+			var element = doc.createElement(tag);
+			element.className = className;
+			element.setAttribute('contenteditable', 'false');
+			element.setAttribute('data-mce-bogus', 'all');
+			element.setAttribute('data-visible', '0');
+			if (content !== undefined) element.textContent = content;
+			doc.body.appendChild(element);
+			return element;
+		}
+
+		function addButton(label) {
+			var button = overlay('button', INSERT_ADD_CLASS, '+');
+			button.type = 'button';
+			button.setAttribute('aria-label', label);
+			button.setAttribute('title', label);
+			return button;
+		}
+
+		// Every affordance lives in the page, not in the editable body: none of
+		// them belongs to the content, the selection or the undo stack.
+		var frame = overlay('div', INSERT_FRAME_CLASS);
+		var line = overlay('div', INSERT_LINE_CLASS);
+		var before = addButton('Insérer un bloc avant');
+		var after = addButton('Insérer un bloc après');
 
 		var endBar = doc.createElement('div');
 		endBar.className = INSERT_END_CLASS;
@@ -796,118 +819,122 @@
 		endBar.setAttribute('data-mce-bogus', 'all');
 		endBar.textContent = 'Ajouter un bloc';
 
-		var current = null;    // top level block the "+" points at
-		var shown = false;
-		var showTimer = null;
+		var current = null;    // framed block, the insertion reference
 
-		function hideGutter() {
-			clearTimeout(showTimer);
-			showTimer = null;
+		function show(element, visible) {
+			element.setAttribute('data-visible', visible ? '1' : '0');
+		}
+
+		function hideLine() {
+			show(line, false);
+		}
+
+		function hide() {
 			current = null;
-			if (!shown) return;
-			shown = false;
-			gutter.setAttribute('data-visible', '0');
+			show(frame, false);
+			show(before, false);
+			show(after, false);
+			hideLine();
 		}
 
-		/** Place the "+" in the left margin of `block`, clamped to the viewport. */
-		function placeGutter(block) {
-			var rect = block.getBoundingClientRect();
-			var view = doc.defaultView || window;
-			var height = (doc.documentElement && doc.documentElement.clientHeight) || view.innerHeight || 0;
-			var top = Math.round(rect.top + Math.min(4, Math.max(0, rect.height / 2 - INSERT_GUTTER_SIZE / 2)));
-			// No margin to spare (narrow column, phone): sit on the block edge.
-			var left = Math.round(rect.left - INSERT_GUTTER_SIZE - 8);
-			if (left < 4) left = Math.round(rect.left + 4);
-			if (top < 4) top = 4;
-			if (height && top + INSERT_GUTTER_SIZE > height - 4) top = height - INSERT_GUTTER_SIZE - 4;
-			gutter.style.top = top + 'px';
-			gutter.style.left = left + 'px';
-		}
-
-		function showGutter(block) {
-			if (!block || block.isConnected === false || current !== block) return;
-			placeGutter(block);
-			shown = true;
-			gutter.setAttribute('data-visible', '1');
-		}
-
-		/** Top level block under the pointer, when the pointer is over the content. */
-		function blockAt(event) {
-			var node = event.target;
-			if (!node || node.nodeType !== 1 || !root.contains(node)) return null;
+		/** Top level block holding `node`, if it may take a neighbour. */
+		function blockOf(node) {
+			if (!node) return null;
+			if (node.nodeType === 3) node = node.parentNode;
+			if (!node || node.nodeType !== 1 || node === root || !root.contains(node)) return null;
 			if (node.closest && node.closest('[data-mce-bogus]')) return null;
 			while (node.parentNode && node.parentNode !== root) node = node.parentNode;
 			if (node.parentNode !== root || node === endBar) return null;
 			if (!node.matches || !node.matches(INSERT_SELECTOR)) return null;
-			var rect = node.getBoundingClientRect();
-			if (event.clientY < rect.top || event.clientY > rect.bottom) return null;
 			return node;
 		}
 
-		var lastMove = 0;
+		/** Frame `block` and put one "+" on each of its horizontal edges. */
+		function place(block) {
+			var rect = block.getBoundingClientRect();
+			var view = doc.defaultView || window;
+			var height = (doc.documentElement && doc.documentElement.clientHeight) || view.innerHeight || 0;
 
-		function onMove(event) {
-			if (event.buttons) {
-				hideGutter();
-				return;
+			frame.style.top = Math.round(rect.top) + 'px';
+			frame.style.left = Math.round(rect.left) + 'px';
+			frame.style.width = Math.round(rect.width) + 'px';
+			frame.style.height = Math.round(rect.height) + 'px';
+			show(frame, true);
+
+			// No margin to spare (narrow column, phone): sit on the block edge.
+			var left = Math.round(rect.left - INSERT_ADD_SIZE - 8);
+			if (left < 4) left = Math.round(rect.left + 4);
+			var top = Math.round(rect.top - INSERT_ADD_SIZE / 2);
+			var bottom = Math.round(rect.bottom - INSERT_ADD_SIZE / 2);
+			// A one line block is barely taller than one "+": keep the two
+			// buttons apart instead of letting them overlap.
+			if (bottom < top + INSERT_ADD_SIZE + 4) {
+				var middle = rect.top + rect.height / 2;
+				top = Math.round(middle - INSERT_ADD_SIZE - 2);
+				bottom = Math.round(middle + 2);
 			}
-			if (editor.mode && typeof editor.mode.get === 'function' && editor.mode.get() !== 'design') {
-				hideGutter();
-				return;
-			}
+			if (top < 2) top = 2;
+			if (height && bottom + INSERT_ADD_SIZE > height - 2) bottom = height - INSERT_ADD_SIZE - 2;
+			before.style.left = left + 'px';
+			before.style.top = top + 'px';
+			after.style.left = left + 'px';
+			after.style.top = bottom + 'px';
+			show(before, true);
+			show(after, true);
+		}
+
+		/** Preview where the block will land when hovering one of the "+". */
+		function showLine(side) {
+			if (!current) return;
+			var rect = current.getBoundingClientRect();
+			line.style.left = Math.round(rect.left) + 'px';
+			line.style.width = Math.round(rect.width) + 'px';
+			line.style.top = Math.round(side === 'top' ? rect.top - 1 : rect.bottom - 1) + 'px';
+			show(line, true);
+		}
+
+		/** Follow the caret: the framed block is the insertion reference. */
+		function update() {
 			if (doc.querySelector('.tox-dialog')) {
-				hideGutter();
+				hide();
 				return;
 			}
-			// Leaving the content for the "+" itself must keep it visible.
-			if (gutter.contains(event.target)) return;
-
-			var now = Date.now();
-			if (now - lastMove < 40) return;
-			lastMove = now;
-
-			var block = blockAt(event);
+			var node = editor.selection && typeof editor.selection.getNode === 'function' ? editor.selection.getNode() : null;
+			var block = blockOf(node);
 			if (!block) {
-				hideGutter();
+				hide();
 				return;
 			}
-			if (block === current) {
-				if (shown) placeGutter(block);
-				return;
-			}
-
 			current = block;
-			clearTimeout(showTimer);
-			if (shown) {
-				shown = false;
-				gutter.setAttribute('data-visible', '0');
-			}
-			showTimer = setTimeout(function () {
-				showGutter(block);
-			}, INSERT_GUTTER_DELAY);
+			place(block);
 		}
 
-		function onScroll() {
-			if (!shown || !current) {
-				hideGutter();
-				return;
-			}
-			placeGutter(current);
-		}
-
-		gutter.addEventListener('mousedown', function (event) {
-			// Never move the caret out of the editor.
-			event.preventDefault();
-			event.stopPropagation();
-		});
-		gutter.addEventListener('click', function (event) {
-			event.preventDefault();
-			event.stopPropagation();
+		function openFrom(side, button) {
 			var block = current;
 			if (!block || block.isConnected === false) return;
-			var box = gutter.getBoundingClientRect();
-			hideGutter();
-			openMenu(editor, Math.round(box.right + 6), Math.round(box.top), insertEntries(editor, afterAnchor(block)));
+			var box = button.getBoundingClientRect();
+			var anchor = side === 'top' ? beforeAnchor(block) : afterAnchor(block);
+			hide();
+			openMenu(editor, Math.round(box.right + 6), Math.round(box.top), insertEntries(editor, anchor));
+		}
+
+		[[before, 'top'], [after, 'bottom']].forEach(function (pair) {
+			var button = pair[0];
+			var side = pair[1];
+			button.addEventListener('mouseenter', function () {
+				showLine(side);
+			});
+			button.addEventListener('mouseleave', hideLine);
+			button.addEventListener('mousedown', function (event) {
+				// Never move the caret out of the editor.
+				event.preventDefault();
+				event.stopPropagation();
+			});
+			button.addEventListener('click', function (event) {
+				event.preventDefault();
+				event.stopPropagation();
+				openFrom(side, button);
+			});
 		});
 
 		/** Last real block of the body (the bar and the markers are not). */
@@ -941,27 +968,50 @@
 			openMenu(editor, Math.round(box.left + 12), Math.round(box.bottom + 4), insertEntries(editor, anchor));
 		});
 
-		doc.addEventListener('mousemove', onMove);
+		function onScroll() {
+			if (current) place(current);
+		}
+
+		/** A click outside both the content and the affordances drops the frame. */
+		function onDocMouseDown(event) {
+			if (root.contains(event.target)) return;
+			if (before.contains(event.target) || after.contains(event.target)) return;
+			if (endBar.contains(event.target)) return;
+			hide();
+		}
+
+		// SetContent() rewrites the body: the bar has to come back, the frame
+		// refers to a node that no longer exists.
+		editor.on('SetContent', function () {
+			hide();
+			placeEndBar();
+		});
+		editor.on('NodeChange', update);
+		editor.on('focus', update);
+		doc.addEventListener('mousedown', onDocMouseDown, true);
 		doc.addEventListener('scroll', onScroll, true);
-		// SetContent() rewrites the body: the bar has to come back.
-		editor.on('SetContent', placeEndBar);
-		editor.on('NodeChange', placeEndBar);
+		doc.defaultView && doc.defaultView.addEventListener('resize', onScroll);
 
 		placeEndBar();
 
 		editor.on('remove', function () {
-			clearTimeout(showTimer);
-			doc.removeEventListener('mousemove', onMove);
+			doc.removeEventListener('mousedown', onDocMouseDown, true);
 			doc.removeEventListener('scroll', onScroll, true);
-			if (gutter.parentNode) gutter.parentNode.removeChild(gutter);
-			if (endBar.parentNode) endBar.parentNode.removeChild(endBar);
+			if (doc.defaultView) doc.defaultView.removeEventListener('resize', onScroll);
+			[frame, line, before, after, endBar].forEach(function (element) {
+				if (element && element.parentNode) element.parentNode.removeChild(element);
+			});
 		});
 
 		var api = {
-			hide: hideGutter,
-			gutter: gutter,
+			hide: hide,
+			update: update,
+			frame: frame,
+			line: line,
+			before: before,
+			after: after,
 			endBar: endBar,
-			blockAt: blockAt,
+			blockOf: blockOf,
 			entries: function (element) {
 				return insertEntries(editor, afterAnchor(element));
 			}

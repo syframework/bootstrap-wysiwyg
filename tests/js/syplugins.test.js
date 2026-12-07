@@ -728,7 +728,7 @@ describe('creatediv', () => {
 	});
 });
 
-describe('insert line (gutter + end bar)', () => {
+describe('insert line (selection frame + end bar)', () => {
 	const metadata = {
 		Contact: {
 			label: 'Formulaire de contact',
@@ -757,10 +757,10 @@ describe('insert line (gutter + end bar)', () => {
 		return Array.from(editor.getBody().children).filter((element) => element.getAttribute('data-mce-bogus') === null);
 	}
 
-	/** Hover a block the way the browser does; the "+" has a small delay. */
-	async function hover(block) {
-		block.dispatchEvent(new MouseEvent('mousemove', {bubbles: true, cancelable: true, clientX: 10, clientY: 0}));
-		await new Promise((resolve) => setTimeout(resolve, 220));
+	/** Put the caret in `node`, the way a click does, and let HugeRTE notify. */
+	function select(node) {
+		editor.selection.node = node;
+		editor.fire('NodeChange');
 	}
 
 	function menuLabels() {
@@ -791,32 +791,94 @@ describe('insert line (gutter + end bar)', () => {
 		expect(editor.getBody().querySelectorAll('p')).toHaveLength(1);
 	});
 
-	it('shows the "+" in the gutter after hovering a block, without moving the content', async () => {
+	it('frames the block holding the caret and puts a "+" on both edges', async () => {
 		await boot(sy, trailing);
 		const before = editor.getBody().innerHTML;
+		const api = editor.__syInsertLine;
 
-		await hover(editor.getBody().querySelector('p'));
+		select(editor.getBody().querySelector('p'));
 
-		const gutter = editor.__syInsertLine.gutter;
-		expect(gutter.getAttribute('data-visible')).toBe('1');
-		expect(gutter.parentNode).toBe(document.body);
+		expect(api.frame.getAttribute('data-visible')).toBe('1');
+		expect(api.before.getAttribute('data-visible')).toBe('1');
+		expect(api.after.getAttribute('data-visible')).toBe('1');
+		expect(api.frame.parentNode).toBe(document.body);
+		// Overlays only: the content is untouched.
 		expect(editor.getBody().innerHTML).toBe(before);
 	});
 
-	it('the "+" opens the insertion menu and inserts after the hovered block', async () => {
-		await boot(sy, trailing);
+	it('frames the whole paragraph when the caret sits inside inline markup', async () => {
+		await boot(sy, '<p>a <strong>b</strong></p><p>c</p>');
 		const paragraph = editor.getBody().querySelector('p');
 
-		await hover(paragraph);
-		editor.__syInsertLine.gutter.click();
+		select(paragraph.querySelector('strong'));
+
+		expect(editor.__syInsertLine.blockOf(paragraph.querySelector('strong'))).toBe(paragraph);
+		expect(editor.__syInsertLine.frame.getAttribute('data-visible')).toBe('1');
+	});
+
+	it('the top "+" inserts a block before the framed block', async () => {
+		await boot(sy, trailing);
+		const paragraph = editor.getBody().querySelector('p');
+		const api = editor.__syInsertLine;
+
+		select(paragraph);
+		api.before.click();
 
 		expect(menuLabels()).toEqual(['Paragraphe', 'Composant…', 'Image…', 'Tableau…', 'Div…']);
 		document.querySelectorAll('.sy-wysiwyg-menu button')[0].click();
 
 		const nodes = blocks();
+		expect(nodes[0].tagName).toBe('P');
+		expect(nodes[0].innerHTML).toBe('<br>');
+		expect(nodes[1]).toBe(paragraph);
+		expect(editor.getBody().querySelector('[data-sycomponent]')).not.toBeNull();
+	});
+
+	it('the bottom "+" inserts a block after the framed block', async () => {
+		await boot(sy, trailing);
+		const paragraph = editor.getBody().querySelector('p');
+		const api = editor.__syInsertLine;
+
+		select(paragraph);
+		api.after.click();
+
+		expect(menuLabels()).toEqual(['Paragraphe', 'Composant…', 'Image…', 'Tableau…', 'Div…']);
+		document.querySelectorAll('.sy-wysiwyg-menu button')[0].click();
+
+		const nodes = blocks();
+		expect(nodes[0]).toBe(paragraph);
 		expect(nodes[1].tagName).toBe('P');
 		expect(nodes[1].innerHTML).toBe('<br>');
 		expect(editor.getBody().querySelector('[data-sycomponent]')).not.toBeNull();
+	});
+
+	it('frames a locked component and adds a block after it', async () => {
+		await boot(sy, trailing);
+		const component = editor.getBody().querySelector('[data-sycomponent]');
+		const api = editor.__syInsertLine;
+
+		select(component);
+		expect(api.frame.getAttribute('data-visible')).toBe('1');
+
+		api.after.click();
+		document.querySelectorAll('.sy-wysiwyg-menu button')[0].click();
+
+		const nodes = blocks();
+		expect(nodes[1]).toBe(component);
+		expect(nodes[2].tagName).toBe('P');
+	});
+
+	it('drops the frame on a click outside the content', async () => {
+		await boot(sy, trailing);
+		const api = editor.__syInsertLine;
+
+		select(editor.getBody().querySelector('p'));
+		expect(api.frame.getAttribute('data-visible')).toBe('1');
+
+		document.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true}));
+
+		expect(api.frame.getAttribute('data-visible')).toBe('0');
+		expect(api.before.getAttribute('data-visible')).toBe('0');
 	});
 
 	it('the end bar is the last node, out of the content, and adds a block', async () => {
