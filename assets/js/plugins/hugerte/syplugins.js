@@ -62,7 +62,10 @@
 	}
 
 	/* ---------------------------------------------------------------------
-	 * data-sylock : attributes and fully locked blocks
+	 * data-sylock : attributes and fully locked blocks.
+	 *
+	 * `attributes` snapshots the attributes only; every other value (including
+	 * the bare attribute left by the CKEditor 4 content) locks the whole block.
 	 * ------------------------------------------------------------------ */
 
 	/** Element attributes minus the working one. */
@@ -126,14 +129,23 @@
 		node.classList.add('mceNonEditable');
 	}
 
+	/**
+	 * Full lock selector.
+	 *
+	 * CKEditor 4 semantics, kept for the stored content: any `data-sylock`
+	 * whose value is not `attributes` locks the whole block, including the
+	 * bare attribute (`<div data-sylock>`, serialized `data-sylock=""`).
+	 */
+	var FULL_LOCK = '[data-sylock]:not([data-sylock="attributes"])';
+
 	function lockHtmlBlocks(root) {
-		Array.prototype.forEach.call(root.querySelectorAll('[data-sylock="html"]'), function (node) {
+		Array.prototype.forEach.call(root.querySelectorAll(FULL_LOCK), function (node) {
 			lockNonEditable(node);
 		});
 	}
 
 	function cleanLocked(root) {
-		Array.prototype.forEach.call(root.querySelectorAll('[data-sylock="html"]'), function (node) {
+		Array.prototype.forEach.call(root.querySelectorAll(FULL_LOCK), function (node) {
 			node.removeAttribute('contenteditable');
 			node.classList.remove('mceNonEditable');
 			dropEmptyClass(node);
@@ -602,7 +614,7 @@
 	var INSERT_PHRASING = /^(P|H[1-6]|A|SPAN|LI|TD|TH|DT|DD|FIGCAPTION|PRE|BUTTON|LABEL|SUMMARY|STRONG|EM|B|I|U|S|CODE|SMALL|SUB|SUP)$/;
 	// Locked islands: the whole element is one block for the caret, so the
 	// hover rule stops at it instead of framing a `<p>` rendered inside it.
-	var LOCKED_SELECTOR = '[data-sycomponent],[data-sylock="html"],.mceNonEditable,[contenteditable="false"],[data-mce-contenteditable="false"]';
+	var LOCKED_SELECTOR = '[data-sycomponent],' + FULL_LOCK + ',.mceNonEditable,[contenteditable="false"],[data-mce-contenteditable="false"]';
 
 	var INSERT_CSS = '.sy-insert-hover{position:fixed;z-index:989;display:none;pointer-events:none;'
 		+ 'border:1px dashed rgba(17,24,39,.34);border-radius:.3rem}'
@@ -747,7 +759,7 @@
 		if (!parent || parent.nodeType !== 1) return false;
 		if (INSERT_PHRASING.test(parent.tagName)) return false;
 		if (parent.closest && parent.closest('[data-mce-bogus]')) return false;
-		if (parent.closest && (parent.closest('[data-sycomponent]') || parent.closest('[data-sylock="html"]'))) return false;
+		if (parent.closest && (parent.closest('[data-sycomponent]') || parent.closest(FULL_LOCK))) return false;
 		return true;
 	}
 
