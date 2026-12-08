@@ -279,6 +279,38 @@ describe('sy plugins (Lot 3)', () => {
 		expect(hugerte.__calls[0].init.image_class_list).toEqual([{title: 'Perso', value: 'perso'}]);
 	});
 
+	it('names the contexts the theme should show, ours included', async () => {
+		const {instance} = start({
+			spacing: {scales: ['0', '1'], groups: [{title: 'Marge', prefix: 'm'}]},
+			config: {plugins: 'link image table lists'},
+		});
+		await instance.start();
+		await flush();
+
+		// Without `syspacing` in that option the theme never calls our
+		// context menu, and an unknown name empties the whole menu.
+		expect(hugerte.__calls[0].init.contextmenu).toBe('link image table lists syspacing');
+	});
+
+	it('only names the contexts of the plugins actually loaded', async () => {
+		const {instance} = start({
+			spacing: {scales: ['0'], groups: [{title: 'Marge', prefix: 'm'}]},
+			config: {plugins: 'image'},
+		});
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.contextmenu).toBe('image syspacing');
+	});
+
+	it('leaves contextmenu alone without the spacing option', async () => {
+		const {instance} = start({config: {plugins: 'link image'}});
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.contextmenu).toBeUndefined();
+	});
+
 	it('caps the in-content overlays below the consumer chrome', async () => {
 		document.head.querySelectorAll('#sy-wysiwyg-chrome').forEach((el) => el.remove());
 		const {instance} = start();

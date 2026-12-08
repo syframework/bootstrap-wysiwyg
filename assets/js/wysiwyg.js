@@ -1117,6 +1117,22 @@
 				}
 			}
 
+			// The theme only consults the context menus named by the
+			// `contextmenu` option (`link image table lists ...` by default),
+			// and an unknown name makes the whole menu empty: the list is
+			// rebuilt from the plugins actually loaded, plus ours.
+			if (config.contextmenu === undefined && options.spacing !== null) {
+				var defaultContexts = {link: 'link', image: 'image', table: 'table', lists: 'lists'};
+				// Plugin lists accept spaces or commas: split on both.
+				var loaded = String(csv(config.plugins, options.extraPlugins)).split(/[\s,]+/).filter(Boolean);
+				var names = [];
+				Object.keys(defaultContexts).forEach(function (plugin) {
+					if (loaded.indexOf(plugin) >= 0) names.push(defaultContexts[plugin]);
+				});
+				names.push('syspacing');
+				config.contextmenu = names.join(' ');
+			}
+
 			// A HugeRTE distribution keeps `themes/`, `skins/`, `langs/`,
 			// `plugins/` next to `hugerte.min.js`: the CDN base and the theme
 			// are derived from `assets.editor-js`, so a consumer only names
