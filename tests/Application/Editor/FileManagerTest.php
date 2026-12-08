@@ -66,6 +66,10 @@ class FileManagerHarness {
 		return $this->browseAction();
 	}
 
+	public function upload(array $result) {
+		return $this->uploadResponse($result);
+	}
+
 	protected function requestError($data = null) {
 		$this->error = $data;
 	}
@@ -170,22 +174,32 @@ class FileManagerTest extends TestCase {
 	}
 
 	public function testFuncNumValidation() {
-		$this->assertSame(3, $this->harness(['CKEditorFuncNum' => '3'])->funcNum());
-		$this->assertSame(7, $this->harness(['CKEditorFuncNum' => 7])->funcNum());
-		$this->assertSame(0, $this->harness(['CKEditorFuncNum' => '3abc'])->funcNum());
-		$this->assertSame(0, $this->harness(['CKEditorFuncNum' => '-1'])->funcNum());
-		$this->assertSame(0, $this->harness(['CKEditorFuncNum' => ''])->funcNum());
+		$this->assertSame(3, $this->harness(['func-num' => '3'])->funcNum());
+		$this->assertSame(7, $this->harness(['func-num' => 7])->funcNum());
+		$this->assertSame(0, $this->harness(['func-num' => '3abc'])->funcNum());
+		$this->assertSame(0, $this->harness(['func-num' => '-1'])->funcNum());
+		$this->assertSame(0, $this->harness(['func-num' => ''])->funcNum());
 		$this->assertSame(0, $this->harness([])->funcNum());
 	}
 
-	/**
-	 * Lot 1.2: `func-num` is the neutral alias a non-CKEditor driver sends,
-	 * and it wins over the CKEditor-branded parameter.
-	 */
-	public function testFuncNumAcceptsNeutralAlias() {
-		$this->assertSame(5, $this->harness(['func-num' => '5'])->funcNum());
-		$this->assertSame(9, $this->harness(['func-num' => '9', 'CKEditorFuncNum' => '3'])->funcNum());
-		$this->assertSame(0, $this->harness(['func-num' => 'x'])->funcNum());
+	/** 2.0.0 dropped the CKEditor-branded parameter. */
+	public function testFuncNumIgnoresTheLegacyCkeditorParameter() {
+		$this->assertSame(0, $this->harness(['CKEditorFuncNum' => '3'])->funcNum());
+	}
+
+	public function testUploadResponseIsJson() {
+		$h = $this->harness();
+		$h->upload(['file' => 'photo.jpg', 'url' => '/upload/article/image/1/photo.jpg', 'message' => '']);
+
+		$this->assertSame([
+			'uploaded' => 1,
+			'filename' => 'photo.jpg',
+			'url'      => '/upload/article/image/1/photo.jpg',
+		], $h->response);
+
+		$h->upload(['file' => null, 'url' => '', 'message' => 'File extension not allowed']);
+		$this->assertSame(0, $h->response['uploaded']);
+		$this->assertSame('File extension not allowed', $h->response['error']['message']);
 	}
 
 	public function testDeleteFileRequiresCsrfToken() {
@@ -337,23 +351,6 @@ class FileManagerTest extends TestCase {
 		$this->assertStringContainsString("type: 'sy-wysiwyg:file-selected'", $template);
 		$this->assertStringContainsString('window.location.origin', $template);
 		$this->assertStringNotContainsString('CKEDITOR', $template);
-	}
-
-	/** The old trait name stays usable, the new one carries the code. */
-	public function testCkFileIsADeprecatedAlias() {
-		$alias = new class {
-			use \Sy\Bootstrap\Application\Editor\CkFile;
-		};
-		$current = new class {
-			use \Sy\Bootstrap\Application\Editor\FileManager;
-		};
-
-		$this->assertTrue(method_exists($alias, 'browseAction'));
-		$this->assertTrue(method_exists($alias, 'uploadAction'));
-		$this->assertSame(
-			array_keys(get_class_methods($current)),
-			array_keys(get_class_methods($alias))
-		);
 	}
 
 	public function testBrowseTemplateEscapesFileNames() {

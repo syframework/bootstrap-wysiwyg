@@ -255,8 +255,10 @@
 	}
 
 	/**
-	 * Add a `json` flag to an upload URL, keeping a relative URL relative: the
-	 * `FileManager` backend only tests `isset($_GET['json'])`.
+	 * Add a flag to a URL, keeping a relative URL relative.
+	 *
+	 * Kept for the `json` flag the 1.x endpoints expected: since 2.0.0 the
+	 * backend always answers JSON, so the flag is inert.
 	 */
 	function withFlag(url, flag) {
 		if (!url) return url;
