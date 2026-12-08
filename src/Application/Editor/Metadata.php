@@ -13,7 +13,7 @@ use Sy\Bootstrap\Wysiwyg\Lib\ComponentRegistry;
  * first time the dialog is opened, then revalidates with `If-None-Match`.
  *
  *   class Place extends \Sy\Bootstrap\Component\Api {
- *       use CkFile;
+ *       use FileManager;
  *       use Render;
  *       use Metadata;
  *   }

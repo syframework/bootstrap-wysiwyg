@@ -35,7 +35,7 @@ trait EditorAllowlist {
 
 	/**
 	 * Editor key used by `WYSIWYG_COMPONENT_ALLOWLIST`, derived from the action
-	 * like `CkFile::requestItem()` does for the upload directory: `Article` ->
+	 * like `FileManager::requestItem()` does for the upload directory: `Article` ->
 	 * `article`, `ContentTranslation` -> `content_translation`.
 	 *
 	 * @return string

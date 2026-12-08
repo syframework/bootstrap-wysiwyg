@@ -75,7 +75,7 @@ class BareMetadataEndpoint extends \Sy\Bootstrap\Component\Api {
  */
 class CombinedEndpoint extends \Sy\Bootstrap\Component\Api {
 
-	use \Sy\Bootstrap\Application\Editor\CkFile;
+	use \Sy\Bootstrap\Application\Editor\FileManager;
 	use \Sy\Bootstrap\Application\Editor\Render;
 	use Metadata;
 

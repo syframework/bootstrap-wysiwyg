@@ -510,7 +510,7 @@ describe('content', () => {
 });
 
 describe('uploads and browse', () => {
-	it('uploads through CkFile with the json flag', async () => {
+	it('uploads through FileManager with the json flag', async () => {
 		const fetchMock = vi.fn(async () => ({
 			ok: true,
 			status: 200,

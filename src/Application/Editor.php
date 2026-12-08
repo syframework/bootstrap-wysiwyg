@@ -2,7 +2,8 @@
 namespace Sy\Bootstrap\Application;
 
 /**
- * CKEditor backend controller (`/editor`).
+ * Editor backend controller (`/editor`): file browser and upload endpoints
+ * shared by every editor driver.
  *
  * Plugin classes deliberately stay in the legacy consumer namespace
  * `Sy\Bootstrap\Application\Editor\{Action}` so Article, CMS and Place can
@@ -10,7 +11,7 @@ namespace Sy\Bootstrap\Application;
  */
 class Editor extends \Sy\Bootstrap\Component\Api {
 
-	use Editor\CkFile;
+	use Editor\FileManager;
 
 	public function security() {
 		$origin = isset($_SERVER['HTTP_ORIGIN']) ? $_SERVER['HTTP_ORIGIN'] : null;
