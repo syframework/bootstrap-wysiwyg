@@ -224,7 +224,7 @@ What the driver maps:
 | `templates-json` | `templates: [{title, description, content}]` (the screenshot is CKEditor-only) |
 | `image-class` | added on `SetContent`, `ExecCommand` and in `GetContent` |
 | `image-strip-style` | drops `width` / `height` (attributes and CSS) at the same hooks |
-| `upload.image.upload` | `images_upload_handler` → multipart `POST ?json` to `FileManager` |
+| `upload.image.upload` | `images_upload_handler` → multipart `POST` to `FileManager`, JSON answer |
 | `upload.*.browse` | `file_picker_callback` + the `sy-wysiwyg:file-selected` `postMessage` |
 | `autosave.on-blur` / `on-dialog-close` | `blur` event; `CloseWindow` (HugeRTE carries no dialog name, any modal close counts) |
 | `config` | the raw HugeRTE init object, consumer keys always win |
@@ -339,6 +339,9 @@ assets. The CKEditor driver maps each list to `CKEDITOR.addTemplates()`; the
 HugeRTE driver will map the same files to its `templates` option.
 
 ## CKEditor backend
+
+The endpoints below are CKEditor-free since 2.0.0: no `<script>` callback, no
+`CKEditorFuncNum` parameter, no `CkFile` trait (`FileManager` carries the code).
 
 `Sy\Bootstrap\Application\Editor` serves the `/editor` browse and upload
 actions. The class lives in this package, so bootstrap's

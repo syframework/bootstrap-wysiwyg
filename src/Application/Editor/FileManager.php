@@ -178,38 +178,26 @@ trait FileManager {
 	}
 
 	/**
+	 * Answer the upload as JSON.
+	 *
+	 * The driver reads `uploaded`, `url` and `error.message` from a plain 200
+	 * response: the CKEditor iframe protocol (a `<script>` calling back into
+	 * the opener) is gone with CKEditor 4.
+	 *
 	 * @param array $result Result of processUpload()
 	 * @return mixed
 	 */
 	protected function uploadResponse(array $result) {
-		$func    = $this->requestFuncNum();
-		$file    = $result['file'];
-		$url     = $result['url'];
 		$message = $result['message'];
 
-		// Ckeditor 4.9+ works only json response
-		if (isset($_GET['json'])) {
-			$res = [
-				'uploaded' => (empty($message) ? 1 : 0),
-				'filename' => $file,
-				'url'      => $url,
-			];
+		$res = [
+			'uploaded' => (empty($message) ? 1 : 0),
+			'filename' => $result['file'],
+			'url'      => $result['url'],
+		];
 
-			if (!empty($message)) $res['error']['message'] = $message;
-			return $this->ok($res);
-		}
-
-		// Deprecated: the CKEditor <= 4.8 iframe branch. Every consumer of
-		// this package uploads with `mode => "ajax"`, which sends `?json`;
-		// this path is kept only for a project that still injects the legacy
-		// script. It has no neutral equivalent: the `postMessage` channel
-		// covers the popup, not the upload iframe (Lot 1.2).
-		$args = [];
-		foreach ([$func, $url, $message] as $value) {
-			$args[] = json_encode($value, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES);
-		}
-
-		return $this->ok("<script type='text/javascript'>window.parent.CKEDITOR.tools.callFunction(" . implode(', ', $args) . ');</script>');
+		if (!empty($message)) $res['error']['message'] = $message;
+		return $this->ok($res);
 	}
 
 	/**
@@ -250,15 +238,14 @@ trait FileManager {
 	/**
 	 * Callback index of the popup opener.
 	 *
-	 * `CKEditorFuncNum` is what CKEditor 4 appends to the browse and upload
-	 * URLs; `func-num` is the neutral alias (Lot 1.2), so a future driver
-	 * never has to send a CKEditor-branded parameter.
+	 * The driver appends `func-num` to the browse URL and matches the
+	 * `postMessage` answer with it, so one popup serves every editor instance
+	 * of the page.
 	 *
 	 * @return int
 	 */
 	protected function requestFuncNum() {
 		$func = $this->get('func-num');
-		if (is_null($func)) $func = $this->get('CKEditorFuncNum');
 		if (is_int($func)) return max(0, $func);
 		if (!is_string($func) or !ctype_digit($func)) return 0;
 		return (int) $func;
