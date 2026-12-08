@@ -2,7 +2,7 @@
 namespace Sy\Bootstrap\Wysiwyg\Lib;
 
 /**
- * Allowed upload extensions for the CKEditor backend.
+ * Allowed upload extensions for the editor backend.
  *
  * The default list is owned by the package. A project can override it with
  * the WYSIWYG_UPLOAD_EXTENSIONS constant, either globally (image/file) or per

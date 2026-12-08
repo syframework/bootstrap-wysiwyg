@@ -62,7 +62,7 @@ class EditorTest extends TestCase {
 	}
 
 	/**
-	 * A reader without the update right: sanitized HTML, no CKEditor download
+	 * A reader without the update right: sanitized HTML, no driver download
 	 * and no engine.
 	 */
 	public function testReadOnlyRendersTheContainerWithoutScripts() {
@@ -92,8 +92,8 @@ class EditorTest extends TestCase {
 	 * an upgrade keeps running the previous engine or plugin.
 	 */
 	/**
-	 * Lot 2: `assets.editor-js` is neutral, so the same component loads
-	 * HugeRTE instead of CKEditor without touching the engine.
+	 * Lot 2: `assets.editor-js` is neutral, so the component loads HugeRTE
+	 * without the engine knowing which library it drives.
 	 */
 	public function testHugerteIsLoadedBeforeTheEngineWhenTheDriverAsks() {
 		$links = $this->editor([

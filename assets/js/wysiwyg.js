@@ -148,7 +148,7 @@
 	 * Merge `override` onto `base`.
 	 *
 	 * Unknown option names are dropped: the PHP side is the contract, and a
-	 * typo in a template must not reach CKEditor silently. Arrays replace
+	 * typo in a template must not reach the editor silently. Arrays replace
 	 * (they are lists, not maps).
 	 */
 	function merge(base, override) {
@@ -269,7 +269,7 @@
 	}
 
 	/* ---------------------------------------------------------------------
-	 * Options and CKEditor configuration (§2.2, D4, D7, D19 bis, D22)
+	 * Options and editor configuration (§2.2, D4, D7, D19 bis, D22)
 	 * ------------------------------------------------------------------ */
 
 	function resolveOptions(raw) {
@@ -773,7 +773,7 @@
 			}
 
 			// Neutral template lists are already in HugeRTE's shape; only the
-			// screenshot is CKEditor-only. One pass builds both shapes: the
+			// screenshot field is dropped. One pass builds both shapes: the
 			// plain entries HugeRTE's own `templates` option expects, and the
 			// same entries with their origin (`list`, `index`) for the rendered
 			// preview of the sy dialog.
@@ -1251,7 +1251,7 @@
 		}
 
 		/**
-		 * CKEditor 4 inline expects a contenteditable host: without it the
+		 * Inline mode needs a `contenteditable` host: without it the
 		 * toolbar is rendered read-only (all buttons disabled). Keep the
 		 * original value so stop()/destroy() can restore a read-only page.
 		 */
@@ -1635,7 +1635,7 @@
 		}
 
 		/**
-		 * Tear down the CKEditor instance but keep the SyWysiwyg instance
+		 * Tear down the editor instance but keep the SyWysiwyg instance
 		 * registered: Article calls start() again on the same page after a
 		 * successful stop().
 		 */

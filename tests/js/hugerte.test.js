@@ -1,6 +1,6 @@
 /**
- * HugeRTE driver (Lot 2): the same lifecycle, driven by HugeRTE instead of
- * CKEditor. `hugerte.init()` returns a promise of editors, so the adapter
+ * HugeRTE driver (Lot 2): the same lifecycle, driven by the real library.
+ * `hugerte.init()` returns a promise of editors, so the adapter
  * queues the engine subscriptions until the instance exists.
  */
 

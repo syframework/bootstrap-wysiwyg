@@ -342,8 +342,8 @@ class ConfigTest extends TestCase {
 	}
 
 	/**
-	 * The editor script has one neutral name (`assets.editor-js`): the
-	 * CKEditor-branded alias is gone with the driver.
+	 * The editor script has one neutral name (`assets.editor-js`), with no
+	 * driver-specific alias.
 	 */
 	public function testEditorJsHasANeutralName() {
 		$config = Config::resolve([

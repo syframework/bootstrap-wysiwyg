@@ -1,11 +1,11 @@
 /**
  * Library-free driver stub.
  *
- * It implements the same contract as the CKEditor driver — `prepare()`,
+ * It implements the same contract as a real driver — `prepare()`,
  * `config()`, `mount()` returning an adapter — without mounting any real
  * editor. The engine core (network, dirty state, autosave, `wysiwyg:*`
- * events) can therefore be tested without CKEditor in the document, which is
- * exactly what the driver seam is for.
+ * events) can therefore be tested without an editor library in the document,
+ * which is exactly what the driver seam is for.
  *
  * Every adapter also exposes test controls: `fire(name)` drives the events
  * the real libraries report, `raw` is a distinct object so a test can prove
