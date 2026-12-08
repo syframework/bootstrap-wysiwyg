@@ -11,12 +11,19 @@ function clone(value) {
 	return JSON.parse(JSON.stringify(value));
 }
 
+/** Two icons of the real HugeRTE set, enough to assert the menu rendering. */
+const EDITOR_ICONS = {
+	'edit-block': '<svg width="24" height="24"><path fill-rule="nonzero" d="M4 4h8v8H4z"/></svg>',
+	remove: '<svg width="24" height="24"><path fill-rule="nonzero" d="M6 6h12v12H6z"/></svg>',
+};
+
 /**
  * Install a fresh stub on `window` and return its inspection API.
  *
  * @returns {{calls: Array, instances: Object, init: Function, __reset: Function}}
  */
-export function installHugerte() {
+export function installHugerte(options = {}) {
+	const withIcons = options.icons !== false;
 	const calls = [];
 	const instances = {};
 	const plugins = {};
@@ -32,8 +39,10 @@ export function installHugerte() {
 			dirty: false,
 			removed: false,
 			dialogs: [],
+			commands: [],
 			notifications: [],
 			buttons: {},
+			icons: {},
 			menuItems: {},
 			contextMenus: {},
 			selection: {
@@ -45,6 +54,11 @@ export function installHugerte() {
 				getContent() {
 					return editor.selection.content;
 				},
+			},
+
+			execCommand(name, ui, value) {
+				editor.commands.push({name, ui, value});
+				return true;
 			},
 
 			dispatch(name, args) {
@@ -76,6 +90,16 @@ export function installHugerte() {
 					addButton(name, spec) {
 						editor.buttons[name] = spec;
 					},
+					...(withIcons ? {
+						addIcon(name, svg) {
+							editor.icons[name] = svg;
+						},
+					} : {}),
+					// The real registry also exposes the icons of the theme and
+					// of the loaded plugins; the menu reads them from here.
+					getAll() {
+						return {icons: withIcons ? {...EDITOR_ICONS, ...editor.icons} : {}};
+					},
 					addMenuItem(name, spec) {
 						editor.menuItems[name] = spec;
 					},
@@ -100,6 +124,11 @@ export function installHugerte() {
 
 			on(name, handler) {
 				(handlers[name] = handlers[name] || []).push(handler);
+				return this;
+			},
+
+			off(name, handler) {
+				handlers[name] = (handlers[name] || []).filter((registered) => registered !== handler);
 				return this;
 			},
 

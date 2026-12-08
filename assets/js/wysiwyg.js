@@ -79,8 +79,16 @@
 		removePlugins: [],
 		imageClass: '',
 		imageStripStyle: false,
+		imageClasses: [],
+		// Classes offered in the link dialog (`[{title, class}]`).
+		linkClasses: [],
 		blocksIndent: false,
+		insertLine: false,
+		toolbarMode: null,
 		alignClasses: [],
+		// Spacing utilities for the `syspacing` dialog: `{scales, groups}`,
+		// null when the consumer does not want that dialog.
+		spacing: null,
 		components: {
 			enabled: false,
 			allowlist: [],
@@ -894,6 +902,7 @@
 			attach: function (instance) {
 				editor = instance;
 				adapter.raw = instance;
+				capContentOverlays(instance);
 				wire();
 				if (destroyed) adapter.destroy();
 				return adapter;
@@ -952,6 +961,23 @@
 		return adapter;
 	}
 
+	/**
+	 * `true` when the content carries translations the dialog can edit.
+	 *
+	 * An empty dictionary is not enough: `sytranslate` would then register a
+	 * dead button (the article editor has no placeholders at all).
+	 */
+	function hasTranslations(options) {
+		var values = options.translations;
+		if (values && typeof values === 'object') {
+			for (var key in values) {
+				if (Object.prototype.hasOwnProperty.call(values, key)) return true;
+			}
+		}
+		// A consumer that only posts new placeholders still needs the button.
+		return typeof options.translateUrl === 'string' && options.translateUrl !== '';
+	}
+
 	/** `true` when a consumer asked for one of the `sy*` features. */
 	function wantsSyPlugins(options, context) {
 		if (options.components.enabled) return true;
@@ -959,6 +985,10 @@
 		if (Object.keys(options.translations).length > 0) return true;
 		if (Object.keys(context.componentSlots).length > 0) return true;
 		if (Object.keys(context.renderedComponents).length > 0) return true;
+		// The insertion frame and its "+" buttons live in `syplugins` too.
+		if (options.insertLine) return true;
+		// The `sytemplate` toolbar button (dialog + preview) as well.
+		if (options.templates || options.templatesJson.length > 0) return true;
 		return options.extraPlugins.some(function (name) {
 			return name === 'sycomponent' || name === 'sytranslate' || name === 'sywidget' || name === 'creatediv';
 		});
@@ -988,6 +1018,32 @@
 		var current = typeof config.plugins === 'string' ? config.plugins.trim() : '';
 		if (current.split(/[\s,]+/).indexOf(name) !== -1) return;
 		config.plugins = current === '' ? name : current + ' ' + name;
+	}
+
+	/**
+	 * HugeRTE draws its in-content overlays above every consumer chrome:
+	 * image resize handles at `z-index: 1298`, the drag backdrop / clone /
+	 * helper at `10000-10002` — i.e. over the sticky toolbar of the article
+	 * (`1001`), over the CMS topbar (`2000`) and over the dialog wrap
+	 * (`1100`). They are capped below all of those, just above the content.
+	 *
+	 * A consumer that stacks its own bars differently only has to stay above
+	 * `990` (see `syplugins.js`, whose insertion frame uses `990-996`).
+	 */
+	var CHROME_STYLE_ID = 'sy-wysiwyg-chrome';
+	var CHROME_CSS = '.mce-content-body div.mce-resizehandle{z-index:990 !important}'
+		+ '.mce-content-body .mce-resize-backdrop{z-index:980 !important}'
+		+ '.mce-content-body .mce-clonedresizable{z-index:981 !important}'
+		+ '.mce-content-body .mce-resize-helper{z-index:982 !important}';
+
+	function capContentOverlays(editor) {
+		var doc = typeof editor.getDoc === 'function' ? editor.getDoc() : null;
+		if (!doc || !doc.head || doc.getElementById(CHROME_STYLE_ID)) return;
+		var style = doc.createElement('style');
+		style.id = CHROME_STYLE_ID;
+		style.setAttribute('data-mce-bogus', 'all');
+		style.textContent = CHROME_CSS;
+		doc.head.appendChild(style);
 	}
 
 	var hugerteDriver = {
@@ -1035,10 +1091,19 @@
 			// neutral option name itself.
 			if (wantsSyPlugins(options, context)) {
 				config.sy = {
+					// Ghost block between blocks / after the last one.
+					insertLine: options.insertLine === true,
+					// Snippets as the editor will see them: an inline array (the
+					// engine read `templates-json`) or the URL a consumer set.
+					// HugeRTE only registers the `templates` option when the
+					// native `template` plugin is loaded, so the plugin cannot
+					// rely on `options.get('templates')`.
+					templates: config.templates === undefined ? null : clone(config.templates),
 					components: clone(options.components),
 					slots: clone(context.componentSlots),
 					rendered: clone(context.renderedComponents),
 					translations: clone(options.translations),
+					spacing: options.spacing === null || options.spacing === undefined ? null : clone(options.spacing),
 					translateUrl: options.translateUrl,
 					translateLang: options.translateLang,
 					labels: clone(options.translateLabels)
@@ -1048,10 +1113,26 @@
 					config.external_plugins = config.external_plugins || {};
 					if (config.external_plugins.syplugins === undefined) config.external_plugins.syplugins = url;
 					appendPlugin(config, 'syplugins');
-					if (typeof config.toolbar === 'string' && !/(^|[\s,])sytranslate([\s,]|$)/.test(config.toolbar)) {
+					if (hasTranslations(options) && typeof config.toolbar === 'string' && !/(^|[\s,])sytranslate([\s,]|$)/.test(config.toolbar)) {
 						config.toolbar += ' | sytranslate';
 					}
 				}
+			}
+
+			// The theme only consults the context menus named by the
+			// `contextmenu` option (`link image table lists ...` by default),
+			// and an unknown name makes the whole menu empty: the list is
+			// rebuilt from the plugins actually loaded, plus ours.
+			if (config.contextmenu === undefined && options.spacing !== null) {
+				var defaultContexts = {link: 'link', image: 'image', table: 'table', lists: 'lists'};
+				// Plugin lists accept spaces or commas: split on both.
+				var loaded = String(csv(config.plugins, options.extraPlugins)).split(/[\s,]+/).filter(Boolean);
+				var names = [];
+				Object.keys(defaultContexts).forEach(function (plugin) {
+					if (loaded.indexOf(plugin) >= 0) names.push(defaultContexts[plugin]);
+				});
+				names.push('syspacing');
+				config.contextmenu = names.join(' ');
 			}
 
 			// A HugeRTE distribution keeps `themes/`, `skins/`, `langs/`,
@@ -1080,6 +1161,36 @@
 					}
 				});
 				if (Object.keys(formats).length > 0) config.formats = formats;
+			}
+
+			// Image dialog: the consumer lists the *extra* classes, the driver
+			// prefixes the mandatory `image-class` to each value. HugeRTE
+			// replaces the whole `class` attribute with the chosen value, so
+			// the base class has to be part of every entry: the dropdown then
+			// reflects the image as saved, and no entry can drop `img-fluid`.
+			if (config.image_class_list === undefined && options.imageClasses.length > 0) {
+				var base = String(options.imageClass || '').split(/\s+/).filter(Boolean);
+				config.image_class_list = options.imageClasses.map(function (entry) {
+					var extra = String(entry.class || '').split(/\s+/).filter(Boolean);
+					return {title: entry.title, value: base.concat(extra).join(' ')};
+				});
+			}
+
+			// Link dialog: no mandatory class here, an empty entry is how a
+			// link goes back to a plain one.
+			if (config.link_class_list === undefined && options.linkClasses.length > 0) {
+				config.link_class_list = options.linkClasses.map(function (entry) {
+					return {title: entry.title, value: String(entry.class || '')};
+				});
+			}
+
+			// Toolbar overflow: `sliding` (HugeRTE's default) hides the excess
+			// items behind a `…` button whose drawer is absolutely
+			// positioned: it covers the top of the content. `wrap` grows the
+			// bar in flow instead, so a sticky container pushes the content
+			// down and nothing is ever hidden.
+			if (config.toolbar_mode === undefined && options.toolbarMode) {
+				config.toolbar_mode = options.toolbarMode;
 			}
 
 			if (config.promotion === undefined) config.promotion = false;

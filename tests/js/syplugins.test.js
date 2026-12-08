@@ -16,8 +16,8 @@ let hugerte;
 let editor;
 
 /** Boot the plugin against a fresh stub and mount one editor. */
-function boot(sy = {}, html = '<p>page</p>') {
-	hugerte = installHugerte();
+function boot(sy = {}, html = '<p>page</p>', stubOptions = {}, initOptions = {}) {
+	hugerte = installHugerte(stubOptions);
 	window.eval(sypluginsSource);
 
 	const element = document.createElement('div');
@@ -25,7 +25,7 @@ function boot(sy = {}, html = '<p>page</p>') {
 	element.innerHTML = html;
 	document.body.appendChild(element);
 
-	return hugerte.init({target: element, inline: true, sy}).then((editors) => {
+	return hugerte.init({target: element, inline: true, sy, ...initOptions}).then((editors) => {
 		editor = editors[0];
 		return editor;
 	});
@@ -199,8 +199,12 @@ describe('translations', () => {
 		expect(span.getAttribute('data-key')).toBe('greeting');
 		expect(span.textContent).toBe('Bonjour');
 		expect(span.classList.contains('mceNonEditable')).toBe(true);
+		// The masking runs after the parser: without an explicit attribute the
+		// span would stay editable (HugeRTE only converts the class on parse).
+		expect(span.getAttribute('contenteditable')).toBe('false');
 
 		expect(serialize()).toBe('<p>Say {"greeting"} now</p>');
+		expect(serialize()).not.toContain('contenteditable');
 	});
 
 	it('falls back to the key when the value is unknown', async () => {
@@ -220,11 +224,15 @@ describe('translations', () => {
 		expect(serialize()).toBe('<div data-sycomponent="Contact" data-sycomponent-args="">{"greeting"}</div>');
 	});
 
-	it('registers the sytranslate toolbar button', async () => {
+	it('registers an icon-only sytranslate button', async () => {
 		await boot(sy);
 
 		expect(editor.buttons.sytranslate).toBeDefined();
-		expect(editor.buttons.sytranslate.text).toBe('Traduire');
+		expect(editor.buttons.sytranslate.icon).toBe('sytranslate');
+		expect(editor.buttons.sytranslate.text).toBeUndefined();
+		expect(editor.buttons.sytranslate.tooltip).toBe('Insert a translation');
+		expect(editor.icons.sytranslate).toContain('<svg');
+		expect(editor.icons.sytranslate).toContain('currentColor');
 	});
 
 	it('inserts a new slot from the dialog and posts it', async () => {
@@ -248,6 +256,7 @@ describe('translations', () => {
 
 		const span = editor.getBody().querySelector('span.sytranslate[data-key="farewell"]');
 		expect(span.textContent).toBe('Au revoir');
+		expect(span.getAttribute('contenteditable')).toBe('false');
 		expect(serialize()).toContain('{"farewell"}');
 
 		expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -354,10 +363,23 @@ describe('component dialog', () => {
 		return {posts, mock};
 	}
 
-	it('registers the sycomponent toolbar button', async () => {
+	it('registers an icon-only sycomponent button', async () => {
 		await boot(sy);
 
 		expect(editor.buttons.sycomponent).toBeDefined();
+		expect(editor.buttons.sycomponent.icon).toBe('sycomponent');
+		// HugeRTE renders `icon` *and* `text`: keeping both would widen the
+		// button, the tooltip carries the label.
+		expect(editor.buttons.sycomponent.text).toBeUndefined();
+		expect(editor.buttons.sycomponent.tooltip).toBe('Insérer un composant');
+		expect(editor.icons.sycomponent).toContain('<svg');
+		expect(editor.icons.sycomponent).toContain('currentColor');
+	});
+
+	it('falls back to a label when the registry has no addIcon', async () => {
+		await boot(sy, '<p>page</p>', {icons: false});
+
+		expect(editor.buttons.sycomponent.icon).toBeUndefined();
 		expect(editor.buttons.sycomponent.text).toBe('Composant');
 	});
 
@@ -442,23 +464,64 @@ describe('component dialog', () => {
 		expect(posts).toHaveLength(0);
 	});
 
-	it('reopens the dialog when another component is selected', async () => {
+	it('redraws the fields when another component is selected', async () => {
 		stubFetch();
 		await boot(sy);
 
 		editor.buttons.sycomponent.onAction();
 		await flush();
-		const close = vi.fn();
-		editor.dialogs[0].onSubmit({
-			getData: () => ({component: 'Map', 'p:email': 'a@b.c', 'p:subject': '', 'p:compact': ''}),
-			close,
-		});
+
+		const dialog = editor.dialogs[0];
+		const redialed = [];
+		const api = {getData: () => ({component: 'Map'}), redial: (spec) => redialed.push(spec)};
+
+		dialog.onChange(api, {name: 'component'});
+
+		expect(redialed).toHaveLength(1);
+		expect(redialed[0].initialData.component).toBe('Map');
+		// The body is rebuilt for the new component: a `select` body is static.
+		expect(redialed[0].body.items.map((item) => item.name)).toEqual(['component', 'p:zoom']);
+		expect(redialed[0].body.items[0].items.map((item) => item.value)).toEqual(['Contact', 'Map']);
+		expect(redialed[0].title).toBe('Insérer un composant');
+
+		// Another field, or the same component, never redraws the dialog.
+		dialog.onChange(api, {name: 'p:subject'});
+		dialog.onChange({getData: () => ({component: 'Contact'}), redial: (spec) => redialed.push(spec)}, {name: 'component'});
+		expect(redialed).toHaveLength(1);
+	});
+
+	it('turns an edited widget into another component instead of inserting one', async () => {
+		const {posts} = stubFetch('<div class="card poc-map">carte</div>');
+		await boot({
+			...sy,
+			slots: {Contact: '{CONTACT_FORM}'},
+			rendered: {Contact: '<form class="contact"></form>'},
+		}, '<div data-sycomponent="Contact" data-sycomponent-args="{&quot;email&quot;:&quot;a@b.c&quot;}">{CONTACT_FORM}</div>');
+
+		const component = editor.getBody().querySelector('[data-sycomponent]');
+		editor.fire('dblclick', {target: component, preventDefault() {}});
 		await flush();
 
-		expect(close).toHaveBeenCalled();
-		expect(editor.dialogs).toHaveLength(2);
-		expect(editor.dialogs[1].initialData).toMatchObject({component: 'Map', 'p:zoom': ''});
-		expect(editor.getBody().querySelector('[data-sycomponent]')).toBeNull();
+		const dialog = editor.dialogs[0];
+		expect(dialog.initialData['p:email']).toBe('a@b.c');
+
+		const redialed = [];
+		dialog.onChange({getData: () => ({component: 'Map'}), redial: (spec) => redialed.push(spec)}, {name: 'component'});
+		// The fields of `Map` are empty: the previous arguments are not reused.
+		expect(redialed[0].initialData).toEqual({component: 'Map', 'p:zoom': ''});
+
+		redialed[0].onSubmit({getData: () => ({component: 'Map', 'p:zoom': '8'}), close: vi.fn()});
+		await flush();
+
+		const nodes = editor.getBody().querySelectorAll('[data-sycomponent]');
+		expect(nodes).toHaveLength(1);
+		expect(nodes[0]).toBe(component);
+		expect(component.getAttribute('data-sycomponent')).toBe('Map');
+		expect(component.getAttribute('data-sycomponent-args')).toBe('{"zoom":8}');
+		expect(component.innerHTML).toBe('<div class="card poc-map">carte</div>');
+		expect(posts).toHaveLength(1);
+		expect(JSON.parse(posts[0].body.get('args'))).toEqual({zoom: 8});
+		expect(serialize()).toContain('{MAP}');
 	});
 
 	it('edits a component, keeps its slot and refreshes the render', async () => {
@@ -542,6 +605,46 @@ describe('component dialog', () => {
 		expect(serialize()).toBe('<p>Dit </p>');
 	});
 
+	it('shows a HugeRTE icon on each context menu entry', async () => {
+		stubFetch();
+		await boot(sy, '<p>page</p><div data-sycomponent="Contact" data-sycomponent-args="">{CONTACT_FORM}</div>');
+
+		editor.getBody().querySelector('[data-sycomponent]')
+			.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 40, clientY: 60}));
+
+		const buttons = Array.from(document.querySelectorAll('.sy-wysiwyg-menu button'));
+		expect(buttons).toHaveLength(2);
+		expect(buttons[0].textContent).toBe('Modifier le composant');
+		expect(buttons[1].textContent).toBe('Supprimer le composant');
+
+		// `edit-block` pour modifier, `remove` pour l'entrée destructrice : les
+		// icônes gardent la taille native de HugeRTE (24 px, celle du menu
+		// contextuel officiel).
+		buttons.forEach((button) => {
+			const svg = button.querySelector('.sy-wysiwyg-menu-icon svg');
+			expect(svg).not.toBeNull();
+			expect(svg.getAttribute('width')).toBe('24');
+			expect(svg.getAttribute('height')).toBe('24');
+			expect(svg.style.fill).toBe('currentColor');
+			// Sans `viewBox` explicite, la moindre mise à l'échelle rognerait le tracé.
+			expect(svg.getAttribute('viewBox')).toBe('0 0 24 24');
+		});
+		expect(buttons[0].querySelector('svg').innerHTML).toContain('M4 4h8v8H4z');
+		expect(buttons[1].querySelector('svg').innerHTML).toContain('M6 6h12v12H6z');
+	});
+
+	it('keeps plain labels when the registry exposes no icon', async () => {
+		stubFetch();
+		await boot(sy, '<p>Dit {"greeting"}</p>', {icons: false});
+
+		editor.getBody().querySelector('span.sytranslate')
+			.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 20, clientY: 30}));
+
+		const buttons = Array.from(document.querySelectorAll('.sy-wysiwyg-menu button'));
+		expect(buttons.map((button) => button.textContent)).toEqual(['Modifier la traduction', 'Supprimer la traduction']);
+		expect(document.querySelector('.sy-wysiwyg-menu svg')).toBeNull();
+	});
+
 	it('opens its own dialog on a double click when no consumer listens', async () => {
 		stubFetch();
 		await boot(sy, '<div data-sycomponent="Contact" data-sycomponent-args="">{CONTACT_FORM}</div>');
@@ -622,5 +725,608 @@ describe('creatediv', () => {
 
 		// jsdom ré-sérialise `&lt;` en `<` : seul le guillemet reste échappé.
 		expect(editor.getBody().innerHTML).toContain('<div class="a&quot;b<c">');
+	});
+});
+
+describe('insert line (selection frame)', () => {
+	const metadata = {
+		Contact: {
+			label: 'Formulaire de contact',
+			slot: '{CONTACT_FORM}',
+			parameters: [
+				{name: 'email', type: 'string', required: true},
+				{name: 'subject', type: 'string', required: false, hasDefault: true, default: 'Bonjour'},
+			],
+		},
+	};
+
+	const sy = {
+		insertLine: true,
+		components: {enabled: true, allowlist: ['Contact'], metadata, metadataUrl: null, renderUrl: '/editor/render'},
+	};
+
+	/** `fetch` serving the component render endpoint. */
+	function stubRender(html = '<form class="contact">rendu</form>') {
+		vi.stubGlobal('fetch', vi.fn(async () => ({ok: true, status: 200, json: async () => ({status: 'ok', html})})));
+	}
+
+	const trailing = '<p>page</p><div data-sycomponent="Contact" data-sycomponent-args="">{CONTACT_FORM}</div>';
+
+	/** Real blocks of the body: the insertion bar and the markers are not. */
+	function blocks() {
+		return Array.from(editor.getBody().children).filter((element) => element.getAttribute('data-mce-bogus') === null);
+	}
+
+	/** Put the caret in `node`, the way a click does, and let HugeRTE notify. */
+	function select(node) {
+		editor.selection.node = node;
+		editor.fire('NodeChange');
+	}
+
+	function menuLabels() {
+		return Array.from(document.querySelectorAll('.sy-wysiwyg-menu button')).map((button) => button.textContent);
+	}
+
+	it('inserts a paragraph after a selected component on Enter', async () => {
+		await boot({insertLine: true}, trailing);
+
+		const component = editor.getBody().querySelector('[data-sycomponent]');
+		editor.selection.node = component;
+		// `keyup` : HugeRTE traite déjà `keydown`, et un bloc inséré depuis cet
+		// événement est supprimé au relâchement de la touche.
+		component.dispatchEvent(new KeyboardEvent('keyup', {key: 'Enter', bubbles: true, cancelable: true}));
+
+		const nodes = blocks();
+		expect(nodes.indexOf(component)).toBe(1);
+		expect(nodes[2].tagName).toBe('P');
+		expect(nodes[2].innerHTML).toBe('<br>');
+	});
+
+	it('leaves Enter alone when the feature is off', async () => {
+		await boot({}, trailing);
+
+		const component = editor.getBody().querySelector('[data-sycomponent]');
+		editor.selection.node = component;
+		component.dispatchEvent(new KeyboardEvent('keyup', {key: 'Enter', bubbles: true, cancelable: true}));
+		expect(editor.getBody().querySelectorAll('p')).toHaveLength(1);
+	});
+
+	it('frames the block holding the caret and puts a "+" on both edges', async () => {
+		await boot(sy, trailing);
+		const before = editor.getBody().innerHTML;
+		const api = editor.__syInsertLine;
+
+		select(editor.getBody().querySelector('p'));
+
+		expect(api.frame.getAttribute('data-visible')).toBe('1');
+		expect(api.before.getAttribute('data-visible')).toBe('1');
+		expect(api.after.getAttribute('data-visible')).toBe('1');
+		expect(api.frame.parentNode).toBe(document.body);
+		// Overlays only: the content is untouched.
+		expect(editor.getBody().innerHTML).toBe(before);
+	});
+
+	it('frames the whole paragraph when the caret sits inside inline markup', async () => {
+		await boot(sy, '<p>a <strong>b</strong></p><p>c</p>');
+		const paragraph = editor.getBody().querySelector('p');
+
+		select(paragraph.querySelector('strong'));
+
+		expect(editor.__syInsertLine.blockOf(paragraph.querySelector('strong'))).toBe(paragraph);
+		expect(editor.__syInsertLine.frame.getAttribute('data-visible')).toBe('1');
+	});
+
+	it('the top "+" inserts a block before the framed block', async () => {
+		await boot(sy, trailing);
+		const paragraph = editor.getBody().querySelector('p');
+		const api = editor.__syInsertLine;
+
+		select(paragraph);
+		api.before.click();
+
+		expect(menuLabels()).toEqual(['Paragraphe', 'Composant…', 'Image…', 'Tableau…', 'Div…']);
+		document.querySelectorAll('.sy-wysiwyg-menu button')[0].click();
+
+		const nodes = blocks();
+		expect(nodes[0].tagName).toBe('P');
+		expect(nodes[0].innerHTML).toBe('<br>');
+		expect(nodes[1]).toBe(paragraph);
+		expect(editor.getBody().querySelector('[data-sycomponent]')).not.toBeNull();
+	});
+
+	it('the bottom "+" inserts a block after the framed block', async () => {
+		await boot(sy, trailing);
+		const paragraph = editor.getBody().querySelector('p');
+		const api = editor.__syInsertLine;
+
+		select(paragraph);
+		api.after.click();
+
+		expect(menuLabels()).toEqual(['Paragraphe', 'Composant…', 'Image…', 'Tableau…', 'Div…']);
+		document.querySelectorAll('.sy-wysiwyg-menu button')[0].click();
+
+		const nodes = blocks();
+		expect(nodes[0]).toBe(paragraph);
+		expect(nodes[1].tagName).toBe('P');
+		expect(nodes[1].innerHTML).toBe('<br>');
+		expect(editor.getBody().querySelector('[data-sycomponent]')).not.toBeNull();
+	});
+
+	it('frames a locked component and adds a block after it', async () => {
+		await boot(sy, trailing);
+		const component = editor.getBody().querySelector('[data-sycomponent]');
+		const api = editor.__syInsertLine;
+
+		select(component);
+		expect(api.frame.getAttribute('data-visible')).toBe('1');
+
+		api.after.click();
+		document.querySelectorAll('.sy-wysiwyg-menu button')[0].click();
+
+		const nodes = blocks();
+		expect(nodes[1]).toBe(component);
+		expect(nodes[2].tagName).toBe('P');
+	});
+
+	it('drops the frame on a click outside the content', async () => {
+		await boot(sy, trailing);
+		const api = editor.__syInsertLine;
+
+		select(editor.getBody().querySelector('p'));
+		expect(api.frame.getAttribute('data-visible')).toBe('1');
+
+		document.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true}));
+
+		expect(api.frame.getAttribute('data-visible')).toBe('0');
+		expect(api.before.getAttribute('data-visible')).toBe('0');
+	});
+
+	it('offers no affordance when the feature is off', async () => {
+		await boot({}, trailing);
+
+		expect(editor.__syInsertLine).toBeUndefined();
+		expect(document.querySelector('.sy-insert-frame')).toBeNull();
+		expect(document.querySelector('.sy-insert-add')).toBeNull();
+	});
+
+	it('offers the insertion menu from the component context menu', async () => {
+		await boot(sy, trailing);
+
+		const component = editor.getBody().querySelector('[data-sycomponent]');
+		component.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 10, clientY: 10}));
+
+		expect(menuLabels()).toEqual(['Insérer un bloc après', 'Modifier le composant', 'Supprimer le composant']);
+
+		document.querySelectorAll('.sy-wysiwyg-menu button')[0].click();
+		expect(menuLabels()).toEqual(['Paragraphe', 'Composant…', 'Image…', 'Tableau…', 'Div…']);
+	});
+
+	it('targets the inner block, so a column can receive a block', async () => {
+		const row = '<div class="row"><div class="col"><p>gauche</p></div><div class="col"><p>droite</p></div></div>';
+		await boot(sy, row);
+
+		const right = Array.from(editor.getBody().querySelectorAll('.col p'))[1];
+		select(right);
+
+		expect(editor.__syInsertLine.blockOf(right)).toBe(right);
+
+		editor.__syInsertLine.after.click();
+		document.querySelectorAll('.sy-wysiwyg-menu button')[0].click();
+
+		const column = right.parentNode;
+		expect(column.children).toHaveLength(2);
+		expect(column.children[1].tagName).toBe('P');
+		expect(column.children[1].innerHTML).toBe('<br>');
+	});
+
+	it('climbs one level at a time with the corner button', async () => {
+		const row = '<div class="row"><div class="col"><p>gauche</p></div><div class="col"><p>droite</p></div></div>';
+		await boot(sy, row);
+
+		const paragraph = Array.from(editor.getBody().querySelectorAll('.col p'))[1];
+		const column = paragraph.parentNode;
+		const api = editor.__syInsertLine;
+
+		select(paragraph);
+		expect(api.up.getAttribute('data-visible')).toBe('1');
+
+		api.up.click();
+		// The frame is now the column itself.
+		expect(api.block()).toBe(column);
+		expect(api.up.getAttribute('data-visible')).toBe('1');
+
+		api.raise();
+		expect(api.block()).toBe(column.parentNode);
+		expect(api.after.getAttribute('data-visible')).toBe('1');
+		// Reached the row: nothing left to climb.
+		expect(api.up.getAttribute('data-visible')).toBe('0');
+
+		api.lower();
+		expect(api.up.getAttribute('data-visible')).toBe('1');
+	});
+
+	it('climbs with Alt+ArrowUp and comes back with Alt+ArrowDown', async () => {
+		const row = '<div class="row"><div class="col"><p>gauche</p></div></div>';
+		await boot(sy, row);
+
+		const paragraph = editor.getBody().querySelector('.col p');
+		const body = editor.getBody();
+
+		select(paragraph);
+		body.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true}));
+		// One climb: the frame is the `.col`.
+		expect(editor.__syInsertLine.block()).toBe(paragraph.parentNode);
+		expect(editor.__syInsertLine.frame.getAttribute('data-visible')).toBe('1');
+
+		body.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true}));
+		expect(editor.__syInsertLine.block()).toBe(paragraph);
+	});
+
+	it('lists the snippets under « Modèle… » and inserts the chosen one', async () => {
+		await boot(sy, trailing, {}, {
+			templates: [{title: 'Encart', description: 'Bloc', content: '<div class="alert alert-info">Encart</div>'}],
+		});
+
+		select(editor.getBody().querySelector('p'));
+		editor.__syInsertLine.after.click();
+
+		expect(menuLabels()).toEqual(['Paragraphe', 'Composant…', 'Image…', 'Tableau…', 'Modèle…', 'Div…']);
+
+		// The entry opens a second menu with the snippets of the list.
+		document.querySelectorAll('.sy-wysiwyg-menu button')[4].click();
+		await flush();
+
+		expect(menuLabels()).toEqual(['Encart']);
+		document.querySelectorAll('.sy-wysiwyg-menu button')[0].click();
+
+		const nodes = blocks();
+		expect(nodes[1].className).toBe('alert alert-info');
+		expect(nodes[1].textContent).toBe('Encart');
+		expect(nodes[2].getAttribute('data-sycomponent')).toBe('Contact');
+	});
+
+	it('registers a template button whose dialog previews and inserts', async () => {
+		await boot(sy, trailing, {}, {
+			templates: [
+				{title: 'Encart', content: '<div class="alert alert-info">Encart</div>'},
+				{title: 'Deux colonnes', content: '<div class="row"></div>'},
+			],
+		});
+
+		const button = editor.buttons.sytemplate;
+		expect(button).toBeTruthy();
+		expect(button.icon).toBe('template');
+
+		button.onAction();
+		await flush();
+
+		const dialog = editor.dialogs[0];
+		expect(dialog.title).toBe('Insérer un modèle');
+		const field = dialog.body.items[0];
+		expect(field.type).toBe('selectbox');
+		expect(field.items.map((item) => item.text)).toEqual(['Encart', 'Deux colonnes']);
+		// The preview panel exists in the body the dialog gets.
+		expect(dialog.body.items[1].html).toContain('sy-template-preview');
+
+		const paragraph = editor.getBody().querySelector('p');
+		select(paragraph);
+
+		const closed = vi.fn();
+		dialog.onSubmit({getData: () => ({template: '1'}), close: closed});
+
+		expect(closed).toHaveBeenCalled();
+		const nodes = blocks();
+		expect(nodes[0]).toBe(paragraph);
+		expect(nodes[1].className).toBe('row');
+	});
+
+	it('does not register the template button without templates', async () => {
+		await boot(sy, trailing);
+		expect(editor.buttons.sytemplate).toBeUndefined();
+	});
+
+	it('flattens named template lists', async () => {
+		await boot(sy, trailing, {}, {
+			templates: [{name: 'article', templates: [{title: 'Deux colonnes', content: '<div class="row"></div>'}]}],
+		});
+
+		select(editor.getBody().querySelector('p'));
+		editor.__syInsertLine.after.click();
+		document.querySelectorAll('.sy-wysiwyg-menu button')[4].click();
+		await flush();
+
+		expect(menuLabels()).toEqual(['Deux colonnes']);
+	});
+
+	it('hides « Modèle… » when no template is configured', async () => {
+		await boot(sy, trailing);
+
+		select(editor.getBody().querySelector('p'));
+		editor.__syInsertLine.after.click();
+
+		expect(menuLabels()).not.toContain('Modèle…');
+	});
+
+	it('drops the CKEditor-era trailing filler paragraph of a snippet', async () => {
+		await boot(sy, trailing, {}, {
+			templates: [{title: 'Deux colonnes', content: '<div class="row"><div class="col">a</div></div><p>&nbsp;</p>'}],
+		});
+
+		const paragraph = editor.getBody().querySelector('p');
+		select(paragraph);
+		editor.buttons.sytemplate.onAction();
+		await flush();
+
+		editor.dialogs[0].onSubmit({getData: () => ({template: '0'}), close: () => {}});
+
+		const nodes = blocks();
+		expect(nodes.map((node) => node.tagName)).toEqual(['P', 'DIV', 'DIV']);
+	});
+
+	it('drops the host paragraph when the image dialog is cancelled', async () => {
+		await boot(sy, trailing, {}, {});
+		select(editor.getBody().querySelector('p'));
+		const before = blocks().length;
+
+		editor.__syInsertLine.after.click();
+		document.querySelectorAll('.sy-wysiwyg-menu button')[2].click();
+
+		// The paragraph exists while the dialog is open, waiting for the image.
+		expect(blocks().length).toBe(before + 1);
+		expect(editor.commands.map((command) => command.name)).toContain('mceImage');
+
+		// Cancelling closes the dialog without touching the content.
+		editor.fire('CloseWindow', {dialog: {}});
+		expect(blocks().length).toBe(before);
+	});
+
+	it('keeps the host paragraph when the dialog inserted something', async () => {
+		await boot(sy, trailing, {}, {});
+		select(editor.getBody().querySelector('p'));
+		const before = blocks().length;
+
+		editor.__syInsertLine.after.click();
+		document.querySelectorAll('.sy-wysiwyg-menu button')[2].click();
+		const host = blocks()[1];
+		host.innerHTML = '<img src="/x.png">';
+
+		editor.fire('CloseWindow', {dialog: {}});
+		expect(blocks().length).toBe(before + 1);
+	});
+
+	it('opens the table dialog from the insertion menu', async () => {
+		await boot(sy, trailing, {}, {});
+		select(editor.getBody().querySelector('p'));
+
+		editor.__syInsertLine.after.click();
+		document.querySelectorAll('.sy-wysiwyg-menu button')[3].click();
+
+		expect(editor.commands.map((command) => command.name)).toEqual(['mceInsertTableDialog']);
+	});
+
+	it('frames the block under the pointer on hover', async () => {
+		await boot(sy, trailing, {}, {});
+		const paragraph = editor.getBody().querySelector('p');
+
+		paragraph.dispatchEvent(new MouseEvent('mousemove', {bubbles: true}));
+		await new Promise((resolve) => setTimeout(resolve, 40));
+
+		expect(editor.__syInsertLine.hover.getAttribute('data-visible')).toBe('1');
+		expect(editor.__syInsertLine.hover.style.width).not.toBe('');
+
+		editor.getBody().dispatchEvent(new MouseEvent('mouseleave', {bubbles: true}));
+		expect(editor.__syInsertLine.hover.getAttribute('data-visible')).toBe('0');
+	});
+
+	it('follows the caret, not the box under the pointer', async () => {
+		await boot({insertLine: true}, '<div class="col"><p>colonne</p></div>');
+
+		const column = editor.getBody().querySelector('.col');
+		const paragraph = column.querySelector('p');
+		// The pointer sits in the empty padding of the column: the box under
+		// it is the column, but a click puts the caret in the paragraph.
+		document.caretRangeFromPoint = () => {
+			const range = document.createRange();
+			range.setStart(paragraph.firstChild, 0);
+			return range;
+		};
+
+		try {
+			column.dispatchEvent(new MouseEvent('mousemove', {bubbles: true, clientX: 10, clientY: 10}));
+			await new Promise((resolve) => setTimeout(resolve, 40));
+
+			expect(editor.__syInsertLine.hovered()).toBe(paragraph);
+		} finally {
+			delete document.caretRangeFromPoint;
+		}
+	});
+
+	it('keeps the ring when the content scrolls under a still pointer', async () => {
+		await boot({insertLine: true}, '<p>page</p>');
+
+		const paragraph = editor.getBody().querySelector('p');
+		paragraph.dispatchEvent(new MouseEvent('mousemove', {bubbles: true}));
+		await new Promise((resolve) => setTimeout(resolve, 40));
+		expect(editor.__syInsertLine.hovered()).toBe(paragraph);
+
+		document.dispatchEvent(new Event('scroll', {bubbles: true}));
+		await new Promise((resolve) => setTimeout(resolve, 40));
+
+		expect(editor.__syInsertLine.hovered()).toBe(paragraph);
+		expect(editor.__syInsertLine.hover.getAttribute('data-visible')).toBe('1');
+	});
+
+	it('rings the locked island, never a block rendered inside it', async () => {
+		await boot({insertLine: true}, '<div data-sylock="html" contenteditable="false"><p>verrouillé</p></div>');
+
+		const island = editor.getBody().querySelector('[data-sylock="html"]');
+		const paragraph = island.querySelector('p');
+		document.caretRangeFromPoint = () => {
+			const range = document.createRange();
+			range.setStart(paragraph.firstChild, 0);
+			return range;
+		};
+
+		try {
+			paragraph.dispatchEvent(new MouseEvent('mousemove', {bubbles: true, clientX: 10, clientY: 10}));
+			await new Promise((resolve) => setTimeout(resolve, 40));
+
+			expect(editor.__syInsertLine.hovered()).toBe(island);
+		} finally {
+			delete document.caretRangeFromPoint;
+		}
+	});
+
+	it('inserts a component at the aimed point, below the trailing block', async () => {
+		stubRender();
+		await boot(sy, trailing);
+
+		select(editor.getBody().querySelector('[data-sycomponent]'));
+		editor.__syInsertLine.after.click();
+		document.querySelectorAll('.sy-wysiwyg-menu button')[1].click();
+		await flush();
+
+		expect(editor.dialogs[0].title).toBe('Insérer un composant');
+		editor.dialogs[0].onSubmit({
+			getData: () => ({component: 'Contact', 'p:email': 'a@b.c', 'p:subject': '', 'p:compact': ''}),
+			close: vi.fn(),
+		});
+		await flush();
+
+		const nodes = Array.from(editor.getBody().querySelectorAll('[data-sycomponent]'));
+		expect(nodes).toHaveLength(2);
+		expect(nodes[1].getAttribute('contenteditable')).toBe('false');
+		expect(nodes[1].getAttribute('data-sycomponent-slot')).toBe('{CONTACT_FORM}');
+		expect(nodes[1].textContent).toBe('rendu');
+	});
+});
+
+/**
+ * Spacing dialog (`syspacing`).
+ *
+ * HugeRTE 1.0.15 has no `style_formats`, so the class is written by the
+ * plugin: the dialog rewrites every class the option owns, and nothing else.
+ */
+describe('spacing', () => {
+	const option = {
+		scales: ['0', '1', '2'],
+		groups: [
+			{title: 'Marge en dessous', prefix: 'mb'},
+			{title: 'Centrer horizontalement', 'class': 'mx-auto'},
+		],
+	};
+
+	/** Submit the spacing dialog opened by the toolbar button. */
+	function submit(data) {
+		const spec = editor.dialogs[editor.dialogs.length - 1];
+		spec.onSubmit({getData: () => data, close: vi.fn()});
+		return spec;
+	}
+
+	it('registers no button when the consumer does not enable the option', async () => {
+		await boot({}, '<p>page</p>');
+
+		expect(editor.buttons.syspacing).toBeUndefined();
+	});
+
+	it('registers the toolbar button and its icon', async () => {
+		await boot({spacing: option}, '<p>page</p>');
+
+		expect(editor.buttons.syspacing).toBeDefined();
+		expect(editor.buttons.syspacing.icon).toBe('resize');
+		expect(editor.buttons.syspacing.tooltip).toBe('Espacement');
+	});
+
+	it('replaces the spacing class instead of stacking a second one', async () => {
+		await boot({spacing: option}, '<p class="lead mb-1">page</p>');
+		const paragraph = editor.getBody().querySelector('p');
+		editor.selection.node = paragraph;
+
+		editor.buttons.syspacing.onAction();
+		const spec = submit({group: '0', scale: '2'});
+
+		expect(spec.title).toBe('Espacement');
+		// The dialog opens on the current value: `mb-1`.
+		expect(spec.initialData).toEqual({group: '0', scale: '1'});
+		expect(paragraph.getAttribute('class')).toBe('lead mb-2');
+	});
+
+	it('removes every managed class for "Aucun espacement"', async () => {
+		await boot({spacing: option}, '<p class="lead mb-1 mx-auto">page</p>');
+		const paragraph = editor.getBody().querySelector('p');
+		editor.selection.node = paragraph;
+
+		editor.buttons.syspacing.onAction();
+		submit({group: '', scale: ''});
+
+		expect(paragraph.getAttribute('class')).toBe('lead');
+	});
+
+	it('applies a fixed class and ignores the scale', async () => {
+		await boot({spacing: option}, '<p class="mb-1">page</p>');
+		const paragraph = editor.getBody().querySelector('p');
+		editor.selection.node = paragraph;
+
+		editor.buttons.syspacing.onAction();
+		// A fixed entry: `mx-auto` has no scale.
+		submit({group: '1', scale: '2'});
+
+		expect(paragraph.getAttribute('class')).toBe('mx-auto');
+	});
+
+	it('targets the image, not the paragraph around it', async () => {
+		await boot({spacing: option}, '<p><img src="/x.png" class="img-fluid"><br></p>');
+		const image = editor.getBody().querySelector('img');
+		editor.selection.node = image;
+
+		editor.buttons.syspacing.onAction();
+		submit({group: '0', scale: '1'});
+
+		expect(image.getAttribute('class')).toBe('img-fluid mb-1');
+		expect(editor.getBody().querySelector('p').getAttribute('class')).toBeNull();
+	});
+
+	it('notifies instead of opening a dialog without a target', async () => {
+		await boot({spacing: option}, '<p>page</p>');
+		editor.selection.node = editor.getBody();
+
+		editor.buttons.syspacing.onAction();
+
+		expect(editor.dialogs).toHaveLength(0);
+		expect(editor.notifications[0].text).toBe('Sélectionnez un bloc ou une image.');
+	});
+
+	it('adds its entry to the native context menu of an image', async () => {
+		await boot({spacing: option}, '<p><img src="/x.png"><br></p>');
+
+		const contextMenu = editor.contextMenus.syspacing;
+		expect(contextMenu).toBeDefined();
+
+		const image = editor.getBody().querySelector('img');
+		const items = contextMenu.update(image);
+		expect(items.map((item) => item.text)).toEqual(['Espacement de l\'image…']);
+		expect(items[0].icon).toBe('resize');
+
+		// Anywhere else, the native menu stays untouched.
+		expect(contextMenu.update(editor.getBody().querySelector('p'))).toEqual([]);
+		expect(contextMenu.update(editor.getBody())).toEqual([]);
+
+		items[0].onAction();
+		submit({group: '0', scale: '2'});
+
+		expect(image.getAttribute('class')).toBe('mb-2');
+	});
+
+	it('leaves the context menu of an image to HugeRTE', async () => {
+		await boot({spacing: option}, '<p><img src="/x.png"><br></p>');
+		const image = editor.getBody().querySelector('img');
+
+		const event = new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 20, clientY: 30});
+		image.dispatchEvent(event);
+
+		// The custom menu (locked islands) does not take over: no menu, and
+		// the event is left to the editor, which opens its own.
+		expect(document.querySelector('.sy-wysiwyg-menu')).toBeNull();
+		expect(event.defaultPrevented).toBe(false);
 	});
 });

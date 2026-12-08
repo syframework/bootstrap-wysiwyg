@@ -62,6 +62,7 @@ class Config {
 		$components = self::components($raw);
 		$templates = self::nullableString($raw, 'templates');
 		$templatesFiles = self::templatesFiles($raw, $assets);
+		$config = self::editorConfig($raw, $assets);
 
 		if (($templates !== null or $templatesFiles !== []) and $assets['ckeditorRoot'] === '') {
 			throw new InvalidArgumentException('assets.ckeditor-root is required when templates or templates-files are set');
@@ -96,7 +97,7 @@ class Config {
 			'upload' => self::upload($raw),
 
 			// CKEditor
-			'config'               => self::jsonSafe($raw['config'] ?? [], 'config'),
+			'config'               => $config,
 			'allowedContent'       => self::allowedContent($raw),
 			'preserveEmpty'        => self::stringList($raw, 'preserve-empty', ['span', 'i']),
 			'normalizeEmptyBlocks' => self::bool($raw, 'normalize-empty-blocks', true),
@@ -110,10 +111,27 @@ class Config {
 			// touch `dataProcessor` from their `wysiwyg:ready` handler.
 			'imageClass'      => self::string($raw, 'image-class', ''),
 			'imageStripStyle' => self::bool($raw, 'image-strip-style', false),
+			// Extra classes offered in the image dialog, on top of
+			// `image-class` (always applied): `[{title, class}]`.
+			'imageClasses'    => self::imageClasses($raw),
+			// Classes offered in the link dialog (`[{title, class}]`), on the
+			// same pattern as the image ones, without a mandatory class.
+			'linkClasses'     => self::linkClasses($raw),
 			'blocksIndent'    => self::bool($raw, 'blocks-indent', false),
+			// Insertion affordances: the selected block is framed and gets a
+			// "+" on each edge, plus one level up (ex-CKEditor magicline, ex
+			// ghost block), see `syplugins.js`.
+			'insertLine'      => self::bool($raw, 'insert-line', false),
 			// left, center, right, justify: Bootstrap classes instead of the
 			// inline `style` that `HtmlSanitizer` drops on save.
 			'alignClasses'    => self::alignClasses($raw),
+			// Spacing utilities offered by the `syspacing` dialog
+			// (`{scales, groups}`, null when the consumer does not want it).
+			'spacing'         => self::spacing($raw),
+			// HugeRTE toolbar overflow: `sliding` (default, a `…` button whose
+			// drawer floats over the content), `wrap` (rows that grow the bar
+			// in flow), `scrolling` or `floating`.
+			'toolbarMode'     => self::toolbarMode($raw),
 
 			// Components
 			'components' => $components,
@@ -127,6 +145,116 @@ class Config {
 			'autosave'        => self::autosave($raw),
 			'assets'          => $assets,
 		]);
+	}
+
+	/**
+	 * The consumer `config`, plus the UI language file when we ship it.
+	 *
+	 * `language: 'fr'` makes HugeRTE load `<base_url>/langs/fr.js`, which the
+	 * CDN build does not publish (404, and the UI silently stays English).
+	 * The package ships the French pack next to the `sy*` plugin instead, so
+	 * the URL is the plugin directory's sibling. A `language_url` set by the
+	 * consumer always wins, and a language we do not ship is left alone
+	 * rather than pointing at a 404.
+	 *
+	 * @param array $raw
+	 * @param array $assets
+	 * @return array
+	 */
+	private static function editorConfig(array $raw, array $assets) {
+		$config = self::jsonSafe($raw['config'] ?? [], 'config');
+		if (isset($config['language_url'])) return $config;
+		$language = isset($config['language']) ? strtolower((string) $config['language']) : '';
+		// `fr_FR`, `fr-FR` and `fr` all name the same shipped file.
+		$code = preg_split('/[_-]/', $language)[0] ?? '';
+		if ($code === '' || $code === 'en') return $config;
+		if ($assets['plugins'] === '') return $config;
+		// src/Wysiwyg/Lib -> package root.
+		$file = dirname(__DIR__, 3) . '/assets/js/plugins/hugerte/langs/' . $code . '.js';
+		if (!is_file($file)) return $config;
+
+		$url = rtrim($assets['plugins'], '/') . '/hugerte/langs/' . rawurlencode($code) . '.js';
+		$version = EditorAssets::version();
+		if ($version !== '') $url .= '?v=' . rawurlencode($version);
+		$config['language_url'] = $url;
+		return $config;
+	}
+
+	/**
+	 * `image-classes`: extra classes offered in the image dialog.
+	 *
+	 * Shape: `[['title' => 'Arrondie', 'class' => 'rounded'], ...]`. The
+	 * mandatory `image-class` is prefixed to every value by the driver, so
+	 * the dialog can only ever produce classes that carry the base one.
+	 *
+	 * @param array $raw
+	 * @return array<int, array{title: string, class: string}>
+	 */
+	private static function imageClasses(array $raw) {
+		$entries = $raw['image-classes'] ?? [];
+		if ($entries === [] || $entries === null) return [];
+		if (!is_array($entries) || array_is_list($entries) === false) {
+			throw new InvalidArgumentException('image-classes must be a list of {title, class} entries');
+		}
+		$out = [];
+		foreach ($entries as $entry) {
+			if (!is_array($entry) || !isset($entry['title']) || !is_string($entry['title']) || trim($entry['title']) === '') {
+				throw new InvalidArgumentException('image-classes: every entry needs a non empty "title"');
+			}
+			$class = $entry['class'] ?? '';
+			if (!is_string($class)) {
+				throw new InvalidArgumentException('image-classes: "class" must be a string');
+			}
+			$out[] = ['title' => trim($entry['title']), 'class' => trim($class)];
+		}
+		return $out;
+	}
+
+	/**
+	 * `link-classes`: classes offered in the link dialog.
+	 *
+	 * Shape: `[['title' => 'Bouton', 'class' => 'btn btn-primary'], ...]`.
+	 * Unlike `image-classes`, no class is mandatory: an entry with an empty
+	 * `class` removes the attribute, which is how a link goes back to a
+	 * plain one.
+	 *
+	 * @param array $raw
+	 * @return array<int, array{title: string, class: string}>
+	 */
+	private static function linkClasses(array $raw) {
+		$entries = $raw['link-classes'] ?? [];
+		if ($entries === [] || $entries === null) return [];
+		if (!is_array($entries) || array_is_list($entries) === false) {
+			throw new InvalidArgumentException('link-classes must be a list of {title, class} entries');
+		}
+		$out = [];
+		foreach ($entries as $entry) {
+			if (!is_array($entry) || !isset($entry['title']) || !is_string($entry['title']) || trim($entry['title']) === '') {
+				throw new InvalidArgumentException('link-classes: every entry needs a non empty "title"');
+			}
+			$class = $entry['class'] ?? '';
+			if (!is_string($class)) {
+				throw new InvalidArgumentException('link-classes: "class" must be a string');
+			}
+			$out[] = ['title' => trim($entry['title']), 'class' => trim($class)];
+		}
+		return $out;
+	}
+
+	/**
+	 * `toolbar-mode`: a HugeRTE `toolbar_mode` value, or null for its default.
+	 *
+	 * @param array $raw
+	 * @return string|null
+	 */
+	private static function toolbarMode(array $raw) {
+		$mode = self::nullableString($raw, 'toolbar-mode');
+		if ($mode === null) return null;
+		$allowed = ['floating', 'sliding', 'scrolling', 'wrap'];
+		if (!in_array($mode, $allowed, true)) {
+			throw new InvalidArgumentException('toolbar-mode must be one of: ' . implode(', ', $allowed));
+		}
+		return $mode;
 	}
 
 	/**
@@ -144,6 +272,70 @@ class Config {
 			if (trim($class) === '') throw new InvalidArgumentException('align-classes must not contain an empty class');
 		}
 		return $classes;
+	}
+
+	/**
+	 * `spacing`: the utilities the `syspacing` dialog offers.
+	 *
+	 * Shape: `['scales' => ['0', ..., '5'], 'groups' => [['title' => 'Marge
+	 * au-dessus', 'prefix' => 'mt'], ['title' => 'Centrer', 'class' =>
+	 * 'mx-auto'], ...]]`. A group carries either a `prefix` (the value is a
+	 * scale: `mt-3`) or a fixed `class`. The dialog rewrites every class it
+	 * manages at once, so a listed prefix is also a promise: an unlisted
+	 * `mb-*` would be appended, never replaced. `null` (absent) means "no
+	 * dialog".
+	 *
+	 * @param array $raw
+	 * @return array{scales: string[], groups: array<int, array{title: string, prefix?: string, class?: string}>}|null
+	 */
+	private static function spacing(array $raw) {
+		$value = $raw['spacing'] ?? null;
+		if ($value === null || $value === false || $value === []) return null;
+		if (!is_array($value)) {
+			throw new InvalidArgumentException('spacing must be an array of {scales, groups}');
+		}
+
+		$scales = $value['scales'] ?? ['0', '1', '2', '3', '4', '5'];
+		if (!is_array($scales) || $scales === []) {
+			throw new InvalidArgumentException('spacing: "scales" must be a non empty list');
+		}
+		$cleanScales = [];
+		foreach ($scales as $scale) {
+			if (!is_string($scale) && !is_int($scale)) {
+				throw new InvalidArgumentException('spacing: every scale must be a string');
+			}
+			$scale = trim((string) $scale);
+			if ($scale === '') throw new InvalidArgumentException('spacing: "scales" must not contain an empty value');
+			$cleanScales[] = $scale;
+		}
+
+		$groups = $value['groups'] ?? [];
+		if (!is_array($groups) || $groups === [] || array_is_list($groups) === false) {
+			throw new InvalidArgumentException('spacing: "groups" must be a non empty list of {title, prefix} or {title, class}');
+		}
+		$cleanGroups = [];
+		foreach ($groups as $group) {
+			if (!is_array($group) || !isset($group['title']) || !is_string($group['title']) || trim($group['title']) === '') {
+				throw new InvalidArgumentException('spacing: every group needs a non empty "title"');
+			}
+			$title = trim($group['title']);
+			$prefix = isset($group['prefix']) ? trim((string) $group['prefix']) : '';
+			$class = isset($group['class']) ? trim((string) $group['class']) : '';
+			if (($prefix === '') === ($class === '')) {
+				throw new InvalidArgumentException('spacing: "' . $title . '" needs either a "prefix" or a "class", not both and not none');
+			}
+			if ($prefix !== '' && preg_match('/^[a-z]+$/', $prefix) !== 1) {
+				throw new InvalidArgumentException('spacing: "prefix" must be a lowercase class prefix, got "' . $prefix . '"');
+			}
+			if ($class !== '' && preg_match('/^[A-Za-z0-9_-]+(\s+[A-Za-z0-9_-]+)*$/', $class) !== 1) {
+				throw new InvalidArgumentException('spacing: "class" must be a list of classes, got "' . $class . '"');
+			}
+			$cleanGroups[] = $prefix !== ''
+				? ['title' => $title, 'prefix' => $prefix]
+				: ['title' => $title, 'class' => $class];
+		}
+
+		return ['scales' => $cleanScales, 'groups' => $cleanGroups];
 	}
 
 	/**

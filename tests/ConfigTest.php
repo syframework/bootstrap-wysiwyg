@@ -52,6 +52,9 @@ class ConfigTest extends TestCase {
 		$this->assertSame('', $config['imageClass']);
 		$this->assertFalse($config['imageStripStyle']);
 		$this->assertFalse($config['blocksIndent']);
+		// The ghost insertion block is opt-in: a consumer keeps the plain
+		// toolbar path until it asks for it.
+		$this->assertFalse($config['insertLine']);
 		$this->assertTrue($config['guardUnload']);
 		$this->assertFalse($config['components']['enabled']);
 		$this->assertArrayNotHasKey('reportOnly', $config['components']);
@@ -75,6 +78,187 @@ class ConfigTest extends TestCase {
 		$this->assertTrue($config['imageStripStyle']);
 		$this->assertTrue($config['blocksIndent']);
 		$this->assertSame(['text-start', 'text-center', 'text-end', 'text-justify'], $config['alignClasses']);
+	}
+
+	/** The ghost block is its own option, independent from `blocks-indent`. */
+	public function testInsertLineOption() {
+		$config = Config::resolve($this->options(['insert-line' => true]))->toArray();
+
+		$this->assertTrue($config['insertLine']);
+		$this->assertFalse($config['blocksIndent']);
+	}
+
+	/** `image-classes`: extra classes offered in the image dialog. */
+	public function testImageClassesOption() {
+		$this->assertSame([], Config::resolve($this->options([]))->toArray()['imageClasses']);
+
+		$config = Config::resolve($this->options([
+			'image-class'   => 'img-fluid',
+			'image-classes' => [
+				['title' => 'Arrondie', 'class' => 'rounded'],
+				['title' => 'Pleine largeur'],
+			],
+		]))->toArray();
+
+		$this->assertSame('img-fluid', $config['imageClass']);
+		$this->assertSame([
+			['title' => 'Arrondie', 'class' => 'rounded'],
+			['title' => 'Pleine largeur', 'class' => ''],
+		], $config['imageClasses']);
+	}
+
+	public function testImageClassesRejectsAnEntryWithoutTitle() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('image-classes');
+		Config::resolve($this->options(['image-classes' => [['class' => 'rounded']]]));
+	}
+
+	/**
+	 * `language`: the French pack ships with the package.
+	 *
+	 * The CDN build publishes no `langs/` directory, so `language: 'fr'`
+	 * used to request a 404 and leave the UI in English.
+	 */
+	public function testLanguageUrlPointsAtTheShippedPack() {
+		$config = Config::resolve($this->options([
+			'config' => ['language' => 'fr'],
+			'assets' => [
+				'engine'    => '/assets/js/wysiwyg.js',
+				'editor-js' => '/hugerte.min.js',
+				'plugins'   => '/assets/js/plugins',
+			],
+		]))->toArray();
+
+		$this->assertMatchesRegularExpression(
+			'#^/assets/js/plugins/hugerte/langs/fr\.js(\?v=[^/]*)?$#',
+			$config['config']['language_url']
+		);
+	}
+
+	public function testLanguageUrlNormalizesARegionalCode() {
+		$config = Config::resolve($this->options([
+			'config' => ['language' => 'fr_FR'],
+			'assets' => ['engine' => '/e.js', 'editor-js' => '/h.js', 'plugins' => '/assets/js/plugins/'],
+		]))->toArray();
+
+		$this->assertStringStartsWith('/assets/js/plugins/hugerte/langs/fr.js', $config['config']['language_url']);
+	}
+
+	public function testLanguageUrlIsLeftAloneForEnglishOrUnshippedLanguages() {
+		$english = Config::resolve($this->options([
+			'config' => ['language' => 'en'],
+			'assets' => ['engine' => '/e.js', 'editor-js' => '/h.js', 'plugins' => '/assets/js/plugins'],
+		]))->toArray();
+		$this->assertArrayNotHasKey('language_url', $english['config']);
+
+		// No pack shipped: no URL pointing at a 404.
+		$german = Config::resolve($this->options([
+			'config' => ['language' => 'de'],
+			'assets' => ['engine' => '/e.js', 'editor-js' => '/h.js', 'plugins' => '/assets/js/plugins'],
+		]))->toArray();
+		$this->assertArrayNotHasKey('language_url', $german['config']);
+	}
+
+	public function testLanguageUrlNeverOverridesTheConsumer() {
+		$config = Config::resolve($this->options([
+			'config' => ['language' => 'fr', 'language_url' => '/perso/fr.js'],
+			'assets' => ['engine' => '/e.js', 'editor-js' => '/h.js', 'plugins' => '/assets/js/plugins'],
+		]))->toArray();
+
+		$this->assertSame('/perso/fr.js', $config['config']['language_url']);
+	}
+
+	/** `link-classes`: classes offered in the link dialog. */
+	public function testLinkClassesOption() {
+		$this->assertSame([], Config::resolve($this->options([]))->toArray()['linkClasses']);
+
+		$config = Config::resolve($this->options([
+			'link-classes' => [
+				['title' => 'Aucune'],
+				['title' => 'Bouton', 'class' => ' btn btn-primary '],
+			],
+		]))->toArray();
+
+		$this->assertSame([
+			['title' => 'Aucune', 'class' => ''],
+			['title' => 'Bouton', 'class' => 'btn btn-primary'],
+		], $config['linkClasses']);
+	}
+
+	public function testLinkClassesRejectsAnEntryWithoutTitle() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('link-classes');
+		Config::resolve($this->options(['link-classes' => [['class' => 'btn']]]));
+	}
+
+	/** `spacing`: the utilities the `syspacing` dialog offers. */
+	public function testSpacingOption() {
+		$this->assertNull(Config::resolve($this->options([]))->toArray()['spacing']);
+
+		$config = Config::resolve($this->options([
+			'spacing' => [
+				'scales' => ['0', '1', '2'],
+				'groups' => [
+					['title' => 'Marge en dessous', 'prefix' => 'mb'],
+					['title' => 'Centrer horizontalement', 'class' => 'mx-auto'],
+					['title' => 'Padding', 'prefix' => 'p', 'auto' => true],
+				],
+			],
+		]))->toArray();
+
+		$this->assertSame([
+			'scales' => ['0', '1', '2'],
+			'groups' => [
+				['title' => 'Marge en dessous', 'prefix' => 'mb'],
+				['title' => 'Centrer horizontalement', 'class' => 'mx-auto'],
+				['title' => 'Padding', 'prefix' => 'p'],
+			],
+		], $config['spacing']);
+	}
+
+	/** The scales default to the Bootstrap 5 range when only groups are given. */
+	public function testSpacingDefaultsToTheBootstrapScale() {
+		$config = Config::resolve($this->options([
+			'spacing' => ['groups' => [['title' => 'Marge', 'prefix' => 'm']]],
+		]))->toArray();
+
+		$this->assertSame(['0', '1', '2', '3', '4', '5'], $config['spacing']['scales']);
+	}
+
+	public function testSpacingRequiresAPrefixOrAClass() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('spacing');
+		Config::resolve($this->options([
+			'spacing' => ['groups' => [['title' => 'Marge']]],
+		]));
+	}
+
+	public function testSpacingRejectsBothPrefixAndClass() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('spacing');
+		Config::resolve($this->options([
+			'spacing' => ['groups' => [['title' => 'Marge', 'prefix' => 'mb', 'class' => 'mx-auto']]],
+		]));
+	}
+
+	public function testSpacingRejectsAnUppercasePrefix() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('spacing');
+		Config::resolve($this->options([
+			'spacing' => ['groups' => [['title' => 'Marge', 'prefix' => 'MB']]],
+		]));
+	}
+
+	/** `toolbar-mode`: HugeRTE `toolbar_mode`, null when the consumer is silent. */
+	public function testToolbarModeOption() {
+		$this->assertNull(Config::resolve($this->options([]))->toArray()['toolbarMode']);
+		$this->assertSame('wrap', Config::resolve($this->options(['toolbar-mode' => 'wrap']))->toArray()['toolbarMode']);
+	}
+
+	public function testToolbarModeRejectsAnUnknownValue() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('toolbar-mode');
+		Config::resolve($this->options(['toolbar-mode' => 'sticky']));
 	}
 
 	public function testAlignClassesRejectsMoreThanFourEntries() {

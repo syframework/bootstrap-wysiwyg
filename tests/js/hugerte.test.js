@@ -244,7 +244,132 @@ describe('sy plugins (Lot 3)', () => {
 		expect(init.external_plugins.syplugins).toContain('/assets/js/plugins/hugerte/syplugins.js');
 		expect(init.sy.components.enabled).toBe(true);
 		expect(init.sy.slots).toEqual({});
-		expect(init.toolbar).toBe('bold | link | sytranslate');
+		// No translations on this page: no dead « Traduire » button.
+		expect(init.toolbar).toBe('bold | link');
+	});
+
+	it('builds the image class list on top of the mandatory class', async () => {
+		const {instance} = start({
+			imageClass: 'img-fluid',
+			imageClasses: [
+				{title: 'Pleine largeur', class: ''},
+				{title: 'Arrondie', class: 'rounded'},
+				{title: 'Arrondie et ombre', class: 'rounded shadow'},
+			],
+		});
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.image_class_list).toEqual([
+			{title: 'Pleine largeur', value: 'img-fluid'},
+			{title: 'Arrondie', value: 'img-fluid rounded'},
+			{title: 'Arrondie et ombre', value: 'img-fluid rounded shadow'},
+		]);
+	});
+
+	it('never overrides an explicit image_class_list', async () => {
+		const {instance} = start({
+			imageClass: 'img-fluid',
+			imageClasses: [{title: 'Arrondie', class: 'rounded'}],
+			config: {image_class_list: [{title: 'Perso', value: 'perso'}]},
+		});
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.image_class_list).toEqual([{title: 'Perso', value: 'perso'}]);
+	});
+
+	it('builds the link class list from the neutral option', async () => {
+		const {instance} = start({
+			linkClasses: [
+				{title: 'Aucune', class: ''},
+				{title: 'Bouton', class: 'btn btn-primary'},
+			],
+		});
+		await instance.start();
+		await flush();
+
+		// No mandatory class: an empty entry strips the attribute.
+		expect(hugerte.__calls[0].init.link_class_list).toEqual([
+			{title: 'Aucune', value: ''},
+			{title: 'Bouton', value: 'btn btn-primary'},
+		]);
+	});
+
+	it('never overrides an explicit link_class_list', async () => {
+		const {instance} = start({
+			linkClasses: [{title: 'Bouton', class: 'btn btn-primary'}],
+			config: {link_class_list: [{title: 'Perso', value: 'perso'}]},
+		});
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.link_class_list).toEqual([{title: 'Perso', value: 'perso'}]);
+	});
+
+	it('names the contexts the theme should show, ours included', async () => {
+		const {instance} = start({
+			spacing: {scales: ['0', '1'], groups: [{title: 'Marge', prefix: 'm'}]},
+			config: {plugins: 'link image table lists'},
+		});
+		await instance.start();
+		await flush();
+
+		// Without `syspacing` in that option the theme never calls our
+		// context menu, and an unknown name empties the whole menu.
+		expect(hugerte.__calls[0].init.contextmenu).toBe('link image table lists syspacing');
+	});
+
+	it('only names the contexts of the plugins actually loaded', async () => {
+		const {instance} = start({
+			spacing: {scales: ['0'], groups: [{title: 'Marge', prefix: 'm'}]},
+			config: {plugins: 'image'},
+		});
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.contextmenu).toBe('image syspacing');
+	});
+
+	it('leaves contextmenu alone without the spacing option', async () => {
+		const {instance} = start({config: {plugins: 'link image'}});
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.contextmenu).toBeUndefined();
+	});
+
+	it('caps the in-content overlays below the consumer chrome', async () => {
+		document.head.querySelectorAll('#sy-wysiwyg-chrome').forEach((el) => el.remove());
+		const {instance} = start();
+		await instance.start();
+		await flush();
+
+		const style = document.head.querySelector('#sy-wysiwyg-chrome');
+		expect(style).toBeTruthy();
+		expect(style.textContent).toContain('div.mce-resizehandle{z-index:990');
+		expect(style.textContent).toContain('.mce-resize-backdrop{z-index:980');
+		// One stylesheet per page, even with several instances.
+		expect(document.head.querySelectorAll('#sy-wysiwyg-chrome').length).toBe(1);
+	});
+
+	it('adds the sytranslate button only when there is something to edit', async () => {
+		const withDict = start({
+			translations: {greeting: 'Bonjour'},
+			config: {toolbar: 'bold | link'},
+		});
+		await withDict.instance.start();
+		await flush();
+
+		const withUrl = start({
+			translateUrl: '/editor/content/translate',
+			config: {toolbar: 'bold | link'},
+		});
+		await withUrl.instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.toolbar).toBe('bold | link | sytranslate');
+		expect(hugerte.__calls[1].init.toolbar).toBe('bold | link | sytranslate');
 	});
 
 	it('passes the translations, the endpoint and the labels', async () => {
