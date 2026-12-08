@@ -1514,3 +1514,83 @@ describe('spacing', () => {
 		expect(event.defaultPrevented).toBe(false);
 	});
 });
+
+describe('insertion palette', () => {
+	beforeEach(() => {
+		// The injected sheet lives in `<head>`, which the file-level hook does
+		// not clear: a previous editor would answer for this one.
+		const stale = document.getElementById('sy-insert-style');
+		if (stale) stale.remove();
+	});
+
+	afterEach(() => {
+		document.documentElement.removeAttribute('data-bs-theme');
+	});
+
+	/** The style the plugin injects in the document it draws in. */
+	function insertCss(doc = document) {
+		const style = doc.getElementById('sy-insert-style');
+		return style ? style.textContent : '';
+	}
+
+	it('takes its colours from two themes instead of fixed greys', async () => {
+		await boot({insertLine: true});
+
+		const css = insertCss();
+
+		// One light palette, one dark palette, and no hard-coded stroke left.
+		expect(css).toContain('--sy-insert-ink:17,24,39');
+		expect(css).toContain('html[data-bs-theme="dark"]');
+		expect(css).toContain('--sy-insert-ink:236,239,243');
+		expect(css).toContain('.sy-insert-frame{');
+		expect(css).toContain('box-shadow:0 0 0 1px rgba(var(--sy-insert-ink),.45)');
+		expect(css).toContain('background:rgba(var(--sy-insert-ink),1)');
+		expect(css).not.toContain('rgba(17,24,39');
+	});
+
+	/**
+	 * Inline mode shares the page document: the rule matches by itself, so the
+	 * palette follows the theme button without any code.
+	 */
+	it('reads the theme of the page in inline mode', async () => {
+		document.documentElement.setAttribute('data-bs-theme', 'dark');
+
+		await boot({insertLine: true});
+
+		// The dark palette is a selector, not a second style: the same sheet
+		// serves both themes.
+		expect(document.querySelectorAll('#sy-insert-style')).toHaveLength(1);
+		expect(insertCss()).toContain('html[data-bs-theme="dark"]');
+	});
+
+	/**
+	 * The CMS edits in its own iframe: `data-bs-theme` does not cross the frame
+	 * boundary, so the attribute is copied into the content document.
+	 */
+	it('copies the host theme into a framed content document', async () => {
+		document.documentElement.setAttribute('data-bs-theme', 'dark');
+		const frame = document.implementation.createHTMLDocument('cms');
+
+		await boot({insertLine: true}, '<p>page</p>', {doc: frame});
+
+		expect(frame.documentElement.getAttribute('data-bs-theme')).toBe('dark');
+		// The sheet is drawn in the framed document, next to the content it
+		// decorates — not in the page.
+		expect(frame.getElementById('sy-insert-style')).toBeTruthy();
+		expect(document.getElementById('sy-insert-style')).toBeNull();
+		// The page itself keeps its own attribute, untouched.
+		expect(document.documentElement.getAttribute('data-bs-theme')).toBe('dark');
+	});
+
+	it('follows a theme switched while a framed editor is open', async () => {
+		const frame = document.implementation.createHTMLDocument('cms');
+
+		await boot({insertLine: true}, '<p>page</p>', {doc: frame});
+		expect(frame.documentElement.hasAttribute('data-bs-theme')).toBe(false);
+
+		document.documentElement.setAttribute('data-bs-theme', 'dark');
+		editor.fire('SetContent');
+
+		expect(frame.documentElement.getAttribute('data-bs-theme')).toBe('dark');
+	});
+});

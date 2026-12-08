@@ -314,6 +314,27 @@ Two HugeRTE pitfalls this dialog had to work around: a dialog dropdown is a
 dialog appears), and `editor.getBody()` is still `null` in a plugin
 initializer — the menu is installed on `init`.
 
+#### Insertion palette
+
+The selection frame, the hover ring and the insertion line are 1px strokes
+drawn over the content, so they cannot use one fixed colour: a near-black
+disappears on a dark page, a near-white on a light one. They take theirs from
+CSS variables rather than from hard-coded values:
+
+```css
+:root{--sy-insert-ink:17,24,39;--sy-insert-surface:243,244,246;…}
+html[data-bs-theme="dark"]{--sy-insert-ink:236,239,243;--sy-insert-surface:30,41,59;…}
+```
+
+`data-bs-theme` is Bootstrap 5.3's attribute, already set on `<html>` by the
+`sy/project` skeleton and switched live by its theme button. In inline mode the
+content document *is* the page, so the palette follows the theme with no code
+at all — a switch applies immediately. A classic editor and the CMS edit in
+their own iframe, where the attribute does not exist: `insertStyle()` copies it
+into the content document, and refreshes it on `SetContent`, so a frame opened
+on a dark page is dark too. A project that themes its page another way simply
+overrides the four variables in its own stylesheet.
+
 ### Templates
 
 `templates-json` takes URLs of neutral lists — no per-library template script,
