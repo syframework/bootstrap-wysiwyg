@@ -14,10 +14,9 @@ const URL_FR = '/assets/wysiwyg/templates/article/fr.json';
 function list(overrides = {}) {
 	return {
 		name: 'bootstrap-article',
-		imagesPath: 'img/',
 		templates: [
-			{title: 'Article exemple', description: 'Structure', image: 'article.gif', content: '<h1>Title</h1>'},
-			{title: '2 colonnes', description: 'Grille', image: 'two-columns.gif', content: '<div class="row"></div>'},
+			{title: 'Article exemple', description: 'Structure', content: '<h1>Title</h1>'},
+			{title: '2 colonnes', description: 'Grille', content: '<div class="row"></div>'},
 		],
 		...overrides,
 	};
@@ -76,9 +75,9 @@ describe('normalization', () => {
 	it('skips entries without a title or a content', async () => {
 		const payload = list({
 			templates: [
-				{title: 'Gardée', description: '', image: '', content: '<p>ok</p>'},
-				{title: '', description: '', image: '', content: '<p>sans titre</p>'},
-				{title: 'Sans contenu', description: '', image: '', content: ''},
+				{title: 'Gardée', description: '', content: '<p>ok</p>'},
+				{title: '', description: '', content: '<p>sans titre</p>'},
+				{title: 'Sans contenu', description: '', content: ''},
 			],
 		});
 
@@ -104,6 +103,54 @@ describe('configuration', () => {
 			{title: 'Article exemple', description: 'Structure', content: '<h1>Title</h1>'},
 			{title: '2 colonnes', description: 'Grille', content: '<div class="row"></div>'},
 		]);
+	});
+
+	/**
+	 * The dialog renders its preview server-side: it needs the list URL and
+	 * the index, which the flattened `config.templates` must not carry (the
+	 * editor would serialize them into the inserted snippet).
+	 */
+	it('keeps the list origin for the dialog preview only', async () => {
+		await started({templatesJson: [URL_FR]}, {get: () => ({ok: true, status: 200, data: list()})});
+
+		const init = window.hugerte.__calls[0].init;
+
+		expect(init.templates).toEqual([
+			{title: 'Article exemple', description: 'Structure', content: '<h1>Title</h1>'},
+			{title: '2 colonnes', description: 'Grille', content: '<div class="row"></div>'},
+		]);
+		expect(init.sy.templates).toEqual([
+			{title: 'Article exemple', description: 'Structure', content: '<h1>Title</h1>', list: URL_FR, index: 0},
+			{title: '2 colonnes', description: 'Grille', content: '<div class="row"></div>', list: URL_FR, index: 1},
+		]);
+	});
+
+	it('passes the preview endpoint to the dialog', async () => {
+		const {net} = await started(
+			{templatesJson: [URL_FR], templatesPreviewUrl: '/editor/place/template-preview'},
+			{get: () => ({ok: true, status: 200, data: list()})}
+		);
+
+		expect(net.calls).toHaveLength(1);
+		expect(window.hugerte.__calls[0].init.sy.previewUrl).toBe('/editor/place/template-preview');
+	});
+
+	/** No endpoint declared: the dialog keeps the raw snippet. */
+	it('leaves the preview endpoint empty when the consumer sets none', async () => {
+		await started({templatesJson: [URL_FR]}, {get: () => ({ok: true, status: 200, data: list()})});
+
+		expect(window.hugerte.__calls[0].init.sy.previewUrl).toBeNull();
+	});
+
+	it('does not add a list origin to an explicit consumer list', async () => {
+		const explicit = [{title: 'Perso', description: '', content: '<p>perso</p>'}];
+
+		await started(
+			{templatesJson: [URL_FR], config: {templates: explicit}},
+			{get: () => ({ok: true, status: 200, data: list()})}
+		);
+
+		expect(window.hugerte.__calls[0].init.sy.templates).toEqual(explicit);
 	});
 
 	it('lets an explicit consumer list win', async () => {

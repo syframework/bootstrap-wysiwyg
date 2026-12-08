@@ -131,6 +131,7 @@ start/stop buttons without creating a second editor.
 | `preserve-empty` | string[] | `['span','i']` | tags HugeRTE would drop when empty, declared through `extended_valid_elements` |
 | `normalize-empty-blocks` | bool | `true` | drop empty `<p>` from the payload |
 | `templates-json` | string[] | `[]` | neutral template lists, loaded by the engine before the editor mounts (see §Templates); `{LANG}` is substituted by PHP |
+| `templates-preview-url` | string | `null` | endpoint that renders a template for the dialog preview; without it the dialog shows the raw snippet (see §Templates) |
 | `extra-plugins` / `remove-plugins` | string[] | `[]` | union with `config` |
 | `image-class` | string | `''` | class added to every `<img>`, at insertion and on serialization (e.g. `img-fluid`) |
 | `image-strip-style` | bool | `false` | drop the inline `style` of an inserted `<img>` (width/height baked by the dialog) |
@@ -321,20 +322,16 @@ no asset root baked in:
 ```json
 {
 	"name": "bootstrap-article",
-	"imagesPath": "img/",
 	"templates": [
 		{
 			"title": "Article exemple",
 			"description": "Structure standard d'un article.",
-			"image": "article.gif",
 			"content": "<h1>Title 1</h1>"
 		}
 	]
 }
 ```
 
-- `imagesPath` is resolved against the file URL, `image` stays a file name
-  relative to it; a consumer never bakes an asset root into its lists;
 - `name` defaults to the file name without `.json`;
 - every entry needs a `title` and a `content`, otherwise it is skipped;
 - the lists are fetched before the editor mounts (a template is configuration,
@@ -344,8 +341,51 @@ no asset root baked in:
 
 `EditorAssets::templates()` returns the conventional root,
 `<web>/assets/wysiwyg/templates`, which `@sy install` copies with the other
-assets. The lists are flattened to `{title, description, content}`: the
-screenshot (`image`) is not offered by the current editor and is dropped.
+assets. The list carries `title`, `description` and `content` only: there is no
+screenshot to ship.
+
+#### Rendered preview
+
+The snippet is source, not a page: it may hold `{"key"}` translation markers and
+`data-sycomponent` wrappers, which the dialog cannot resolve on its own (the
+translations live server-side and the component classes are only known to the
+consumer). A consumer that declares `templates-preview-url` gets a real preview;
+without it — or when the request fails — the dialog falls back to the raw
+snippet, never to an empty panel.
+
+The dialog POSTs `list` (the URL of the neutral list, as the engine read it) and
+`index` (the position in that list); a title is translated and not unique, so
+the pair identifies the template, not a label. An optional `lang` carries the
+content language. The endpoint answers:
+
+```json
+{"status": "ok", "html": "<h2>Mon titre</h2>", "css": ["/assets/css/app.css"]}
+```
+
+`html` is the translated and component-rendered fragment; `css` are the `<link>`
+URLs the rendered components contributed, appended to the page stylesheets
+cloned from the editor document. Nothing else crosses the boundary: no JS, no
+inline CSS — the preview runs in an iframe with `sandbox="allow-same-origin"`.
+
+The endpoint itself is the shared `Application\Editor\TemplatePreview` trait:
+
+```php
+class Place extends \Sy\Bootstrap\Component\Api {
+	use FileManager;
+	use Render;
+	use Metadata;
+	use TemplatePreview;
+}
+```
+
+It only reads a list under the template root (`templatePreviewRoot()`,
+`/assets/wysiwyg/templates` by default) and refuses anything else: the URL must
+be a `.json` below that root, checked on the path *and* on `realpath()`, so a
+`..` never escapes it. Translations go through the page translator
+(`templatePreviewTranslators()`, overridden when a consumer has its own
+directories) and components through `ComponentFilter` then `ComponentRenderer`
+with the same allowlist as `editor/<item>/render`. The same-origin check and the
+consumer `security()` run before the action, exactly as for `render`.
 
 ## /editor backend
 

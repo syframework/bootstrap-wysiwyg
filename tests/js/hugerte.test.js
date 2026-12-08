@@ -185,13 +185,12 @@ describe('configuration', () => {
 		expect(net.calls.find((call) => call.method === 'POST').url).toBe('/editor/article/save');
 	});
 
-	it('flattens the neutral template lists, dropping the screenshot', async () => {
+	it('flattens the neutral template lists', async () => {
 		const list = {
 			name: 'bootstrap-article',
-			imagesPath: 'img/',
 			templates: [
-				{title: 'Article', description: 'Structure', image: 'article.gif', content: '<h1>Title</h1>'},
-				{title: '2 colonnes', description: '', image: 'two.gif', content: '<div class="row"></div>'},
+				{title: 'Article', description: 'Structure', content: '<h1>Title</h1>'},
+				{title: '2 colonnes', description: '', content: '<div class="row"></div>'},
 			],
 		};
 		const {instance} = start(

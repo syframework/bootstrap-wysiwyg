@@ -70,6 +70,7 @@
 		preserveEmpty: ['span', 'i'],
 		normalizeEmptyBlocks: true,
 		templatesJson: [],
+		templatesPreviewUrl: null,
 		extraPlugins: [],
 		removePlugins: [],
 		imageClass: '',
@@ -723,6 +724,32 @@
 		doc.head.appendChild(style);
 	}
 
+	/**
+	 * Flatten the neutral lists into the editor `templates` shape.
+	 *
+	 * `withOrigin` adds the list URL and the index, which is what the dialog
+	 * needs to ask the server for a rendered preview: a title is translated and
+	 * not unique, an index alone says nothing without its list.
+	 */
+	function flattenTemplates(lists, withOrigin) {
+		var out = [];
+		lists.forEach(function (list) {
+			list.templates.forEach(function (item, index) {
+				var entry = {
+					title: item.title,
+					description: item.description,
+					content: item.content
+				};
+				if (withOrigin) {
+					entry.list = list.url;
+					entry.index = index;
+				}
+				out.push(entry);
+			});
+		});
+		return out;
+	}
+
 	var hugerteDriver = {
 		name: 'hugerte',
 		label: 'HugeRTE',
@@ -747,17 +774,10 @@
 
 			// Neutral template lists are already in HugeRTE's shape; only the
 			// screenshot is CKEditor-only.
+			var templatesFromLists = false;
 			if (config.templates === undefined && context.templates.length > 0) {
-				config.templates = [];
-				context.templates.forEach(function (list) {
-					list.templates.forEach(function (item) {
-						config.templates.push({
-							title: item.title,
-							description: item.description,
-							content: item.content
-						});
-					});
-				});
+				config.templates = flattenTemplates(context.templates);
+				templatesFromLists = true;
 			}
 
 			// The `sy*` features ship as one HugeRTE plugin (Lot 3): the
@@ -772,7 +792,17 @@
 					// HugeRTE only registers the `templates` option when the
 					// native `template` plugin is loaded, so the plugin cannot
 					// rely on `options.get('templates')`.
-					templates: config.templates === undefined ? null : clone(config.templates),
+					// A consumer that sets its own `config.templates` keeps the last
+					// word, as before; the neutral lists carry their origin so the
+					// dialog can ask for a rendered preview.
+					// The lists the engine read keep their origin (`list`,
+					// `index`) for the rendered preview; a consumer list that
+					// came through `config.templates` has none, and the dialog
+					// then shows the raw snippet.
+					templates: templatesFromLists
+						? flattenTemplates(context.templates, true)
+						: (config.templates === undefined ? null : clone(config.templates)),
+					previewUrl: options.templatesPreviewUrl,
 					components: clone(options.components),
 					slots: clone(context.componentSlots),
 					rendered: clone(context.renderedComponents),
@@ -938,16 +968,14 @@
 	 *
 	 *   {
 	 *     "name": "bootstrap-article",
-	 *     "imagesPath": "img/",
 	 *     "templates": [
-	 *       {"title": "...", "description": "...", "image": "x.gif",
-	 *        "content": "<h1>...</h1>"}
+	 *       {"title": "...", "description": "...", "content": "<h1>...</h1>"}
 	 *     ]
 	 *   }
 	 *
-	 * `imagesPath` is resolved against the file URL, `image` stays a file name
-	 * relative to it, and every entry needs a `title` and a `content`: the
-	 * engine owns the format, each driver maps it to its library.
+	 * Every entry needs a `title` and a `content`; `description` is optional.
+	 * There is no screenshot: the editor draws its preview from `content`.
+	 * The engine owns the format, the driver maps it to its library.
 	 * ------------------------------------------------------------------ */
 
 	function baseOrigin() {
@@ -981,10 +1009,6 @@
 	function normalizeTemplateList(data, url) {
 		if (!isPlainObject(data) || !Array.isArray(data.templates)) return null;
 
-		var images = typeof data.imagesPath === 'string' ? data.imagesPath : '';
-		if (images !== '' && images.charAt(images.length - 1) !== '/') images += '/';
-		var imagesPath = images === '' ? '' : absoluteUrl(images, url);
-
 		var templates = [];
 		data.templates.forEach(function (item) {
 			if (!isPlainObject(item)) return;
@@ -993,7 +1017,6 @@
 			templates.push({
 				title: item.title,
 				description: typeof item.description === 'string' ? item.description : '',
-				image: typeof item.image === 'string' && imagesPath !== '' ? item.image : '',
 				content: item.content
 			});
 		});
@@ -1003,7 +1026,7 @@
 			? data.name
 			: String(url).split('/').pop().replace(/\.json$/i, '');
 
-		return {name: name, imagesPath: imagesPath, templates: templates};
+		return {name: name, url: String(url), templates: templates};
 	}
 
 	/**
