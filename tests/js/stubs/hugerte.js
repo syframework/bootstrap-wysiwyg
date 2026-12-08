@@ -145,8 +145,10 @@ export function installHugerte(options = {}) {
 				return element;
 			},
 
+			// `options.doc` stands for a classic editor / CMS frame: a
+			// separate document, where the page theme attributes are absent.
 			getDoc() {
-				return document;
+				return options.doc || document;
 			},
 
 			// Inline mode: the target element *is* the editor body, so the DOM

@@ -754,32 +754,54 @@
 	// hover rule stops at it instead of framing a `<p>` rendered inside it.
 	var LOCKED_SELECTOR = '[data-sycomponent],' + FULL_LOCK + ',.mceNonEditable,[contenteditable="false"],[data-mce-contenteditable="false"]';
 
-	var INSERT_CSS = '.sy-insert-hover{position:fixed;z-index:989;display:none;pointer-events:none;'
-		+ 'border:1px dashed rgba(17,24,39,.34);border-radius:.3rem}'
+	// Theme attribute Bootstrap 5.3 uses on `<html>`; `insertStyle` copies it
+	// into a content document that is not the page one.
+	var THEME_ATTRIBUTE = 'data-bs-theme';
+
+	/**
+	 * Palette of the insertion affordances.
+	 *
+	 * The frame, the hover ring and the line are 1px strokes drawn over the
+	 * editor content: a fixed near-black disappears on a dark page, a fixed
+	 * near-white on a light one. They therefore take their colour from two
+	 * variables, and `data-bs-theme="dark"` swaps them. In inline mode the
+	 * content document *is* the page, so the rule follows the theme by itself,
+	 * live switch included; `syncInsertTheme()` covers the classic / CMS iframe,
+	 * where the attribute does not cross the frame boundary.
+	 *
+	 * The chips ("+", "up") are filled surfaces, so they need the whole palette:
+	 * surface, surface on hover and glyph colour.
+	 */
+	var INSERT_CSS = ':root{--sy-insert-ink:17,24,39;--sy-insert-surface:243,244,246;'
+		+ '--sy-insert-surface-hover:229,231,235;--sy-insert-text:17,24,39}'
+		+ 'html[data-bs-theme="dark"]{--sy-insert-ink:236,239,243;--sy-insert-surface:30,41,59;'
+		+ '--sy-insert-surface-hover:51,65,85;--sy-insert-text:236,239,243}'
+		+ '.sy-insert-hover{position:fixed;z-index:989;display:none;pointer-events:none;'
+		+ 'border:1px dashed rgba(var(--sy-insert-ink),.5);border-radius:.3rem}'
 		+ '.sy-insert-hover[data-visible="1"]{display:block}'
 		+ '.sy-insert-frame{position:fixed;z-index:990;display:none;pointer-events:none;'
-		+ 'border-radius:.3rem;box-shadow:0 0 0 1px rgba(17,24,39,.28)}'
+		+ 'border-radius:.3rem;box-shadow:0 0 0 1px rgba(var(--sy-insert-ink),.45)}'
 		+ '.sy-insert-frame[data-visible="1"]{display:block}'
 		+ '.sy-insert-line{position:fixed;z-index:991;display:none;height:2px;border-radius:1px;'
-		+ 'background:#111827;pointer-events:none}'
+		+ 'background:rgba(var(--sy-insert-ink),1);pointer-events:none}'
 		+ '.sy-insert-line[data-visible="1"]{display:block}'
 		+ '.sy-insert-add{position:fixed;z-index:995;display:none;align-items:center;justify-content:center;'
 		+ 'width:24px;height:24px;padding:0;border:0;border-radius:50%;'
-		+ 'background:rgba(243,244,246,.86);color:#111827;cursor:pointer;'
+		+ 'background:rgba(var(--sy-insert-surface),.86);color:rgba(var(--sy-insert-text),1);cursor:pointer;'
 		+ 'font:400 16px/1 system-ui,sans-serif;'
 		+ '-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);'
 		+ 'transition:background-color .12s ease}'
 		+ '.sy-insert-add[data-visible="1"]{display:flex}'
-		+ '.sy-insert-add:hover{background:#e5e7eb}'
+		+ '.sy-insert-add:hover{background:rgba(var(--sy-insert-surface-hover),1)}'
 		+ '.sy-insert-up{position:fixed;z-index:996;display:none;align-items:center;justify-content:center;'
 		+ 'width:20px;height:20px;padding:0;border:0;border-radius:50%;'
-		+ 'background:rgba(243,244,246,.82);color:#6b7280;cursor:pointer;'
+		+ 'background:rgba(var(--sy-insert-surface),.82);color:rgba(var(--sy-insert-text),.6);cursor:pointer;'
 		+ 'font:400 11px/1 system-ui,sans-serif;'
 		+ '-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);'
 		+ 'transition:background-color .12s ease,color .12s ease}'
 		+ '.sy-insert-up[data-visible="1"]{display:flex}'
-		+ '.sy-insert-up:hover{background:#e5e7eb;color:#111827}'
-		+ '.sy-insert-add:focus-visible,.sy-insert-up:focus-visible{outline:2px solid rgba(17,24,39,.45);outline-offset:2px}';
+		+ '.sy-insert-up:hover{background:rgba(var(--sy-insert-surface-hover),1);color:rgba(var(--sy-insert-text),1)}'
+		+ '.sy-insert-add:focus-visible,.sy-insert-up:focus-visible{outline:2px solid rgba(var(--sy-insert-ink),.45);outline-offset:2px}';
 
 	function insertLineEnabled(editor) {
 		return settings(editor).insertLine === true;
@@ -876,9 +898,31 @@
 		else if (typeof editor.fire === 'function') editor.fire('change');
 	}
 
+	/**
+	 * Report the host theme into the content document.
+	 *
+	 * An inline editor shares the page document: `html[data-bs-theme="dark"]`
+	 * matches on its own, and a live switch is followed without any code. A
+	 * classic editor — and the CMS, which edits in its own iframe — owns a
+	 * separate document where the attribute does not exist, so the palette
+	 * would stay on the library default. The attribute is copied, nothing else:
+	 * the document keeps no listener and no state of its own.
+	 */
+	function syncInsertTheme(doc) {
+		if (!doc || doc === document || !doc.documentElement) return;
+		var host = document.documentElement;
+		var theme = host && typeof host.getAttribute === 'function' ? host.getAttribute(THEME_ATTRIBUTE) : null;
+		if (theme) doc.documentElement.setAttribute(THEME_ATTRIBUTE, theme);
+		else doc.documentElement.removeAttribute(THEME_ATTRIBUTE);
+	}
+
 	function insertStyle(editor) {
 		var doc = editor.getDoc();
-		if (!doc || !doc.head || doc.getElementById(INSERT_STYLE_ID)) return;
+		if (!doc || !doc.head) return;
+		// Before the guard: a theme switched while a framed editor is open is
+		// picked up on the next call.
+		syncInsertTheme(doc);
+		if (doc.getElementById(INSERT_STYLE_ID)) return;
 		var style = doc.createElement('style');
 		style.id = INSERT_STYLE_ID;
 		style.setAttribute('data-mce-bogus', 'all');
@@ -1396,6 +1440,9 @@
 		var root = editor.getBody();
 		if (!doc || !root) return null;
 		insertStyle(editor);
+		// A framed editor reloads its content on save: resync the palette then,
+		// since the host theme may have changed meanwhile.
+		editor.on('SetContent', function () { syncInsertTheme(doc); });
 
 		function overlay(tag, className, content) {
 			var element = doc.createElement(tag);
