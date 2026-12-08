@@ -29,7 +29,6 @@ export const BASE_OPTIONS = {
 		file: {browse: null, upload: null, mode: 'ajax', window: {width: 400, height: 400}},
 	},
 	config: {},
-	allowedContent: null,
 	preserveEmpty: ['span', 'i'],
 	normalizeEmptyBlocks: true,
 	templates: null,
@@ -47,9 +46,7 @@ export const BASE_OPTIONS = {
 	autosave: {interval: 0, onBlur: false, onDialogClose: false},
 	assets: {
 		engine: '/assets/js/wysiwyg.js',
-		editorJs: '/assets/ckeditor/ckeditor.js',
-		ckeditorJs: '/assets/ckeditor/ckeditor.js',
-		ckeditorRoot: '/assets/ckeditor',
+		editorJs: '/hugerte.min.js',
 		plugins: '/assets/js/plugins',
 	},
 };

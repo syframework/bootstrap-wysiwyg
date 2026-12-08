@@ -1,15 +1,17 @@
 /**
- * Components and CKEditor wiring: plugin registration (D8), `preserve-empty`
- * ordering (D19 bis), `mode: classic` (C6) and the `wysiwyg:ready` payload.
+ * Components and editor wiring: `preserve-empty` (the schema entry HugeRTE
+ * needs for empty `<span>` / `<i>`), `mode: classic` and the `wysiwyg:ready`
+ * payload.
  */
 
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
-import {installCkeditor} from './stubs/ckeditor.js';
+import {installHugerte} from './stubs/hugerte.js';
 import {cleanup, createInstance, createNet, destroyAll, flush, mount, recordEvents} from './helpers.js';
 
 beforeEach(() => {
 	cleanup();
-	installCkeditor();
+	delete window.hugerte;
+	installHugerte();
 });
 
 afterEach(() => {
@@ -23,56 +25,6 @@ async function startWith(overrides, element = mount()) {
 	return {instance, element};
 }
 
-describe('registerPlugins', () => {
-	it('registers only the enabled sy* plugins, from assets.plugins', async () => {
-		await startWith({
-			components: {enabled: true, allowlist: ['MAP']},
-			extraPlugins: ['sycomponent', 'sytranslate', 'tableresize'],
-			assets: {
-				engine: '/assets/js/wysiwyg.js',
-				ckeditorJs: '/assets/ckeditor/ckeditor.js',
-				ckeditorRoot: '/assets/ckeditor',
-				plugins: '/assets/js/plugins',
-			},
-		});
-
-		expect(window.CKEDITOR.__externalPlugins).toEqual([
-			{name: 'sycomponent', path: '/assets/js/plugins/sycomponent.js'},
-			{name: 'sytranslate', path: '/assets/js/plugins/sytranslate.js'},
-		]);
-	});
-
-	it('registers sytranslate and sywidget without the component feature', async () => {
-		await startWith({
-			components: {enabled: false, allowlist: []},
-			extraPlugins: ['sytranslate', 'sywidget'],
-		});
-
-		expect(window.CKEDITOR.__externalPlugins).toEqual([
-			{name: 'sytranslate', path: '/assets/js/plugins/sytranslate.js'},
-			{name: 'sywidget', path: '/assets/js/plugins/sywidget.js'},
-		]);
-	});
-
-	it('registers nothing when extraPlugins is empty', async () => {
-		await startWith({
-			components: {enabled: false, allowlist: []},
-			extraPlugins: [],
-		});
-
-		expect(window.CKEDITOR.__externalPlugins).toEqual([]);
-	});
-
-	it('registers nothing without an assets directory', async () => {
-		await startWith({
-			extraPlugins: ['sytranslate'],
-			assets: {plugins: ''},
-		});
-
-		expect(window.CKEDITOR.__externalPlugins).toEqual([]);
-	});
-});
-
 describe('components', () => {
 	it('accepts rendered components from an adapter before start', async () => {
 		const element = mount('sy-content', '<div data-sycomponent="A">{SLOT}</div>');
@@ -82,7 +34,7 @@ describe('components', () => {
 		await instance.start();
 		await flush();
 
-		expect(instance.getEditor().config.syRenderedComponents).toEqual({
+		expect(window.hugerte.__calls[0].init.sy.rendered).toEqual({
 			A: '<strong>rendered</strong>',
 		});
 	});
@@ -108,8 +60,7 @@ describe('components', () => {
 			extraPlugins: ['sycomponent'],
 			assets: {
 				engine: '/assets/js/wysiwyg.js',
-				ckeditorJs: '/assets/ckeditor/ckeditor.js',
-				ckeditorRoot: '/assets/ckeditor',
+				editorJs: '/hugerte.min.js',
 				plugins: '/assets/js/plugins',
 			},
 		}, {net});
@@ -118,40 +69,43 @@ describe('components', () => {
 		await flush();
 
 		expect(element.innerHTML).toContain('{SLOT}');
-		// `strict` is part of the contract now: off unless the consumer opts in.
-		expect(window.CKEDITOR.__calls[0].config.components).toEqual({enabled: true, allowlist: ['A'], strict: false});
-		expect(window.CKEDITOR.__calls[0].config.syComponentSlots).toEqual({'A\n{}': '{SLOT}'});
-		expect(window.CKEDITOR.__calls[0].config.syRenderedComponents).toEqual({'A\n{}': '<span>rendered</span>'});
+		const init = window.hugerte.__calls[0].init;
+		// `strict` is part of the contract: off unless the consumer opts in.
+		expect(init.sy.components).toEqual({enabled: true, allowlist: ['A'], strict: false});
+		expect(init.sy.slots).toEqual({'A\n{}': '{SLOT}'});
+		expect(init.sy.rendered).toEqual({'A\n{}': '<span>rendered</span>'});
 	});
 });
 
 describe('preserve-empty', () => {
-	it('mutates CKEDITOR.dtd before the editor is created', async () => {
+	it('declares every listed tag as extended valid elements', async () => {
 		await startWith({preserveEmpty: ['span', 'i']});
 
-		const record = window.CKEDITOR.__calls[0];
-		expect(record.removeEmptyAtInit.span).toBe(false);
-		expect(record.removeEmptyAtInit.i).toBe(false);
-		// Elements that are not listed keep their CKEditor default.
-		expect(record.removeEmptyAtInit.br).toBe(1);
+		expect(window.hugerte.__calls[0].init.extended_valid_elements).toBe('span[*],i[*]');
+	});
+
+	it('lets an explicit extended_valid_elements win', async () => {
+		await startWith({preserveEmpty: ['span', 'i'], config: {extended_valid_elements: 'span[class]'}});
+
+		expect(window.hugerte.__calls[0].init.extended_valid_elements).toBe('span[class]');
 	});
 });
 
 describe('mode', () => {
-	it('calls CKEDITOR.inline for inline mode', async () => {
+	it('mounts an inline editor in inline mode', async () => {
 		await startWith({mode: 'inline'});
 
-		expect(window.CKEDITOR.__calls[0].method).toBe('inline');
+		expect(window.hugerte.__calls[0].init.inline).toBe(true);
 	});
 
-	it('calls CKEDITOR.replace for classic mode', async () => {
+	it('mounts a classic editor in classic mode', async () => {
 		const textarea = document.createElement('textarea');
 		textarea.id = 'article-content';
 		document.body.appendChild(textarea);
 
 		await startWith({mode: 'classic'}, textarea);
 
-		expect(window.CKEDITOR.__calls[0].method).toBe('replace');
+		expect(window.hugerte.__calls[0].init.inline).toBe(false);
 	});
 });
 
@@ -163,7 +117,7 @@ describe('wysiwyg:ready', () => {
 
 		const ready = events.of('ready')[0].detail;
 		expect(ready.elementId).toBe('article-content');
-		expect(ready.editor).toBe(window.CKEDITOR.__calls[0].editor);
+		expect(ready.editor).toBe(window.hugerte.__instances['article-content']);
 
 		events.stop();
 	});

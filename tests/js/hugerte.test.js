@@ -5,7 +5,6 @@
  */
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {installCkeditor} from './stubs/ckeditor.js';
 import {installHugerte} from './stubs/hugerte.js';
 import {cleanup, createInstance, createNet, destroyAll, flush, mount, recordEvents} from './helpers.js';
 
@@ -14,7 +13,6 @@ let hugerte;
 
 beforeEach(() => {
 	cleanup();
-	delete window.CKEDITOR;
 	delete window.hugerte;
 	hugerte = installHugerte();
 	events = recordEvents(['ready', 'start', 'change', 'save', 'saved', 'error', 'stopped', 'destroyed']);
@@ -61,7 +59,7 @@ describe('mount', () => {
 		expect(hugerte.__calls[0].init.inline).toBe(false);
 	});
 
-	it('is picked by auto-detection when CKEditor is absent', async () => {
+	it('is picked by auto-detection', async () => {
 		const element = mount('article-content', '<p>page</p>');
 		const instance = createInstance(element, {}, {net: createNet({})});
 
@@ -70,18 +68,6 @@ describe('mount', () => {
 
 		expect(hugerte.__calls).toHaveLength(1);
 		expect(instance.isStarted()).toBe(true);
-	});
-
-	it('lets CKEditor win the auto-detection when both libraries are loaded', async () => {
-		installCkeditor();
-		const element = mount('article-content', '<p>page</p>');
-		const instance = createInstance(element, {}, {net: createNet({})});
-
-		await instance.start();
-		await flush();
-
-		expect(hugerte.__calls).toHaveLength(0);
-		expect(window.CKEDITOR.__calls).toHaveLength(1);
 	});
 
 	it('reports a rejected init as a retryable start error', async () => {
@@ -98,17 +84,13 @@ describe('mount', () => {
 });
 
 describe('configuration', () => {
-	it('maps the neutral ACF and empty-element options', async () => {
-		const {instance} = start({
-			allowedContent: {'@dtd': true},
-			preserveEmpty: ['span', 'i'],
-		});
+	it('declares the empty elements the schema would drop', async () => {
+		const {instance} = start({preserveEmpty: ['span', 'i']});
 
 		await instance.start();
 		await flush();
 
 		const init = hugerte.__calls[0].init;
-		expect(init.valid_elements).toBe('*[*]');
 		expect(init.extended_valid_elements).toBe('span[*],i[*]');
 		expect(init.promotion).toBe(false);
 		expect(init.branding).toBe(false);
@@ -116,7 +98,6 @@ describe('configuration', () => {
 
 	it('keeps the consumer configuration authoritative', async () => {
 		const {instance} = start({
-			allowedContent: {'@dtd': true},
 			preserveEmpty: ['span'],
 			config: {valid_elements: 'p[class]', promotion: true, plugins: 'code'},
 		});
@@ -135,8 +116,7 @@ describe('configuration', () => {
 		const {instance} = start({
 			assets: {
 				engine: '/assets/js/wysiwyg.js',
-				ckeditorJs: 'https://cdn.jsdelivr.net/npm/hugerte@1.0.15/hugerte.min.js',
-				ckeditorRoot: '/assets/ckeditor',
+				editorJs: 'https://cdn.jsdelivr.net/npm/hugerte@1.0.15/hugerte.min.js',
 				plugins: '/assets/js/plugins',
 			},
 		});

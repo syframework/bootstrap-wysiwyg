@@ -25,11 +25,10 @@ class Config {
 	/**
 	 * Editor implementations the engine can drive.
 	 *
-	 * `auto` picks the first library present in the page: CKEditor stays the
-	 * default until a project migrates, then it drops the CKEditor script (or
-	 * sets `driver => 'hugerte'`).
+	 * HugeRTE is the only library since 3.0.0: `auto` picks it, and the
+	 * explicit name is only useful to a test that injects its own driver.
 	 */
-	const DRIVERS = ['auto', 'ckeditor', 'hugerte'];
+	const DRIVERS = ['auto', 'hugerte'];
 
 	/** @var string[] */
 	const UPLOAD_MODES = ['ajax', 'dialog'];
@@ -60,13 +59,8 @@ class Config {
 		$id = self::elementId($raw);
 		$assets = self::assets($raw);
 		$components = self::components($raw);
-		$templates = self::nullableString($raw, 'templates');
-		$templatesFiles = self::templatesFiles($raw, $assets);
 		$config = self::editorConfig($raw, $assets);
 
-		if (($templates !== null or $templatesFiles !== []) and $assets['ckeditorRoot'] === '') {
-			throw new InvalidArgumentException('assets.ckeditor-root is required when templates or templates-files are set');
-		}
 		if ($components['enabled'] and $assets['plugins'] === '') {
 			throw new InvalidArgumentException('assets.plugins is required when components.enabled is true');
 		}
@@ -96,13 +90,10 @@ class Config {
 			// Uploads
 			'upload' => self::upload($raw),
 
-			// CKEditor
+			// Editor
 			'config'               => $config,
-			'allowedContent'       => self::allowedContent($raw),
 			'preserveEmpty'        => self::stringList($raw, 'preserve-empty', ['span', 'i']),
 			'normalizeEmptyBlocks' => self::bool($raw, 'normalize-empty-blocks', true),
-			'templates'            => $templates,
-			'templatesFiles'       => $templatesFiles,
 			'templatesJson'        => self::templatesJson($raw),
 			'extraPlugins'         => self::stringList($raw, 'extra-plugins', []),
 			'removePlugins'        => self::stringList($raw, 'remove-plugins', []),
@@ -341,9 +332,9 @@ class Config {
 	/**
 	 * Neutral template lists (`templates-json`).
 	 *
-	 * `{LANG}` is substituted like in `templates-files`; the driver resolves
-	 * every relative URL against the JSON file itself, so a project never has
-	 * to bake its asset root into the templates.
+	 * `{LANG}` is substituted by PHP; the driver resolves every relative URL
+	 * against the JSON file itself, so a project never has to bake its asset
+	 * root into the templates.
 	 *
 	 * @param array $raw
 	 * @return string[]
@@ -419,7 +410,7 @@ class Config {
 	}
 
 	/**
-	 * @param string $key engine, ckeditorJs, ckeditorRoot, plugins
+	 * @param string $key engine, editorJs, plugins
 	 * @return string
 	 */
 	public function asset($key) {
@@ -592,21 +583,6 @@ class Config {
 	}
 
 	/**
-	 * `null` (CKEditor default), `true` (allow everything) or an ACF array.
-	 *
-	 * @param array $raw
-	 * @return bool|array|null
-	 */
-	private static function allowedContent(array $raw) {
-		$value = $raw['allowed-content'] ?? null;
-		if (is_null($value) or is_bool($value)) return $value;
-		if (!is_array($value)) {
-			throw new InvalidArgumentException('allowed-content must be null, true or an array');
-		}
-		return self::jsonSafe($value, 'allowed-content');
-	}
-
-	/**
 	 * @param array $raw
 	 * @return array
 	 */
@@ -679,38 +655,14 @@ class Config {
 		$engine = self::string($raw, 'assets.engine', '');
 		if ($engine === '') throw new InvalidArgumentException('assets.engine is required');
 
-		// `assets.editor-js` is the neutral name; `assets.ckeditor-js` stays
-		// accepted so a 1.x consumer keeps working unchanged.
 		$editorJs = self::string($raw, 'assets.editor-js', '');
-		if ($editorJs === '') $editorJs = self::string($raw, 'assets.ckeditor-js', '');
 		if ($editorJs === '') throw new InvalidArgumentException('assets.editor-js is required');
 
 		return [
-			'engine'       => $engine,
-			'editorJs'     => $editorJs,
-			// Deprecated alias, kept in the JS payload for 1.x consumers.
-			'ckeditorJs'   => $editorJs,
-			'ckeditorRoot' => self::string($raw, 'assets.ckeditor-root', ''),
-			'plugins'      => self::string($raw, 'assets.plugins', ''),
+			'engine'   => $engine,
+			'editorJs' => $editorJs,
+			'plugins'  => self::string($raw, 'assets.plugins', ''),
 		];
-	}
-
-	/**
-	 * `{LANG}` and `{CKEDITOR_ROOT}` are substituted by PHP: the JS engine never
-	 * builds a path from the current language.
-	 *
-	 * @param array $raw
-	 * @param array $assets
-	 * @return string[]
-	 */
-	private static function templatesFiles(array $raw, array $assets) {
-		$files = self::stringList($raw, 'templates-files', []);
-		$search = ['{LANG}', '{CKEDITOR_ROOT}'];
-		$replace = [defined('LANG') ? LANG : '', $assets['ckeditorRoot']];
-		foreach ($files as $i => $file) {
-			$files[$i] = str_replace($search, $replace, $file);
-		}
-		return $files;
 	}
 
 }

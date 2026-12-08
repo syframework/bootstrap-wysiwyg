@@ -1,11 +1,11 @@
 /**
  * Driver seam (Lot 1.4): the `SyWysiwyg` core must run against any editor
- * library. Every test here installs the fake driver only — `window.CKEDITOR`
+ * library. Every test here installs the fake driver only — no editor library
  * stays undefined — and checks the parts the core owns: mount order, event
  * details, dirty state, autosave, save/stop/destroy.
  *
  * The CKEditor driver keeps its own coverage in `config.test.js`,
- * `plugins.test.js` and the `stubs/ckeditor.js` assertions.
+ * the `stubs/hugerte.js` assertions.
  */
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -18,7 +18,6 @@ let fake;
 beforeEach(() => {
 	cleanup();
 	// No CKEditor in the document: the seam must not need one.
-	delete window.CKEDITOR;
 	fake = createFakeDriver();
 	events = recordEvents(['ready', 'start', 'change', 'save', 'saved', 'error', 'stopped', 'destroyed']);
 });
@@ -40,7 +39,7 @@ function start(overrides = {}, routes = {}) {
 describe('mount', () => {
 	it('runs prepare, then config, then mount through the injected driver', async () => {
 		const {element, instance} = start();
-		expect(window.CKEDITOR).toBeUndefined();
+		expect(window.hugerte).toBeUndefined();
 
 		await instance.start();
 		await flush();

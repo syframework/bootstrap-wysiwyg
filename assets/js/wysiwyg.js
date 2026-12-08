@@ -1,5 +1,5 @@
 /**
- * SyWysiwyg — shared editor engine (CKEditor 4 today, HugeRTE next).
+ * SyWysiwyg — shared editor engine (HugeRTE).
  *
  * One IIFE, one global (`SyWysiwyg`), one public entry point: `create()`.
  *
@@ -13,8 +13,9 @@
  * Contract highlights (PLAN-v3.5 §2, D5, D6, D12, D17, D23):
  *   - `lastSaved` is always an object `{content: string}` or null, never a
  *     bare string: `stop()` must never assign `undefined` to the DOM.
- *   - `wysiwyg:ready` fires after `instanceReady` and before `wysiwyg:start`;
- *     it is the only extension point for CKEditor customization.
+ *   - `wysiwyg:ready` fires after the editor is usable and before
+ *     `wysiwyg:start`; it is the only extension point for editor
+ *     customisation (HugeRTE options, `editor.on(...)`, schema rules).
  *   - the POST body is `content`, `csrf`, then `save-data`. The engine adds no
  *     fixed `id`: business identity belongs to `save-data`.
  *   - one global `beforeunload` listener serves every dirty instance.
@@ -29,9 +30,6 @@
 	if (global.SyWysiwyg) return;
 
 	var VERSION = '1.0.0';
-
-	/** CKEditor plugins delivered by this package (Lot 2 for the files). */
-	var PLUGINS = ['sycomponent', 'sytranslate', 'sywidget'];
 
 	/** A `<p>` holding only spaces, `&nbsp;` or `<br>` (D6 ter). */
 	var EMPTY_BLOCKS = /<p(?:\s[^>]*)?>(?:\s|&nbsp;|<br\s*\/?>)*<\/p>/gi;
@@ -69,11 +67,8 @@
 			}
 		},
 		config: {},
-		allowedContent: null,
 		preserveEmpty: ['span', 'i'],
 		normalizeEmptyBlocks: true,
-		templates: null,
-		templatesFiles: [],
 		templatesJson: [],
 		extraPlugins: [],
 		removePlugins: [],
@@ -107,9 +102,6 @@
 		assets: {
 			engine: '',
 			editorJs: '',
-			// Deprecated alias sent by 1.x PHP (`assets.ckeditor-js`).
-			ckeditorJs: '',
-			ckeditorRoot: '',
 			plugins: ''
 		}
 	};
@@ -225,35 +217,6 @@
 		return (element && element.ownerDocument) || global.document;
 	}
 
-	function ckeditor() {
-		if (!global.CKEDITOR) throw new Error('SyWysiwyg: CKEditor is not loaded');
-		return global.CKEDITOR;
-	}
-
-	function isDtdSentinel(node) {
-		if (!isPlainObject(node)) return false;
-		var keys = Object.keys(node);
-		return keys.length === 1 && keys[0] === '@dtd' && node['@dtd'] === true;
-	}
-
-	/**
-	 * Replace `{ '@dtd': true }` with `CKEDITOR.dtd`, recursively, without
-	 * mutating the option tree (the same options object is reused by
-	 * `stop()`/`start()` cycles). Requires CKEditor to be loaded.
-	 */
-	function resolveDtd(node) {
-		if (isDtdSentinel(node)) return ckeditor().dtd;
-		if (Array.isArray(node)) return node.map(resolveDtd);
-		if (isPlainObject(node)) {
-			var copy = {};
-			for (var key in node) {
-				if (has(node, key)) copy[key] = resolveDtd(node[key]);
-			}
-			return copy;
-		}
-		return node;
-	}
-
 	/**
 	 * Add a flag to a URL, keeping a relative URL relative.
 	 *
@@ -312,7 +275,6 @@
 		var options = merge(DEFAULTS, raw);
 		// `container`/`editable` are PHP-side decisions; the engine only reads
 		// them for diagnostics, so no coercion is needed here.
-		options.templatesFiles = toList(options.templatesFiles);
 		options.templatesJson = toList(options.templatesJson);
 		options.extraPlugins = toList(options.extraPlugins);
 		options.removePlugins = toList(options.removePlugins);
@@ -320,212 +282,6 @@
 		options.alignClasses = toList(options.alignClasses);
 		options.components.allowlist = toList(options.components.allowlist);
 		return options;
-	}
-
-	/**
-	 * Pure CKEditor configuration builder: no DOM, no fetch, no side effect on
-	 * `CKEDITOR.dtd` (that one is applied by `start()`, D19 bis).
-	 *
-	 * `config` is the base and is never overwritten: the consumer keeps
-	 * `toolbar`, `stylesSet`, `sharedSpaces`, `language` and friends.
-	 */
-	function buildConfig(options) {
-		var config = clone(options.config || {});
-
-		// 1. allowedContent: an explicit config key always wins (D4).
-		if (config.allowedContent === undefined && options.allowedContent !== null) {
-			config.allowedContent = resolveDtd(clone(options.allowedContent));
-		}
-
-		// 2. plugins: union, never a replacement (D22).
-		var extra = csv(config.extraPlugins, options.extraPlugins);
-		if (extra) config.extraPlugins = extra;
-		var removed = csv(config.removePlugins, options.removePlugins);
-		if (removed) config.removePlugins = removed;
-		ensurePluginButtons(config, extra);
-
-		// 3. sytranslate reads its endpoint, labels and content language from
-		// `editor.config`: the engine is the only writer. Without this copy the
-		// plugin saw `translateUrl === undefined` and never sent the POST.
-		if (config.translations === undefined) config.translations = clone(options.translations);
-		if (config.translateLabels === undefined) config.translateLabels = clone(options.translateLabels);
-		if (config.translateUrl === undefined && options.translateUrl) config.translateUrl = options.translateUrl;
-		if (config.translateLang === undefined && options.translateLang) config.translateLang = options.translateLang;
-
-		// 4. templates: only when the consumer did not set them.
-		if (!config.templates && options.templates) {
-			config.templates = options.templates;
-		}
-		if (!config.templates_files && options.templatesFiles.length > 0) {
-			config.templates_files = options.templatesFiles.slice();
-			if (!config.templates) config.templates = 'default';
-		}
-
-		// 5. uploads: map every documented CKEditor key, `json` in ajax mode.
-		var uploads = [
-			{type: 'image', url: options.upload.image.browse, keys: ['filebrowserImageBrowseUrl']},
-			{type: 'image', url: options.upload.image.upload, keys: ['filebrowserImageUploadUrl', 'imageUploadUrl'], ajax: true},
-			{type: 'file', url: options.upload.file.browse, keys: ['filebrowserBrowseUrl']},
-			{type: 'file', url: options.upload.file.upload, keys: ['filebrowserUploadUrl', 'uploadUrl'], ajax: true}
-		];
-		uploads.forEach(function (upload) {
-			if (!upload.url) return;
-			var url = upload.ajax && options.upload[upload.type].mode === 'ajax'
-				? withFlag(upload.url, 'json')
-				: upload.url;
-			upload.keys.forEach(function (key) {
-				if (config[key] === undefined) config[key] = url;
-			});
-		});
-
-		// 6. dialog dimensions: CKEditor has one pair of settings for both
-		// file types, so the image window is the reference; a consumer that
-		// needs another size sets `filebrowserWindow*` in `config` directly.
-		if (config.filebrowserWindowWidth === undefined) {
-			config.filebrowserWindowWidth = options.upload.image.window.width;
-		}
-		if (config.filebrowserWindowHeight === undefined) {
-			config.filebrowserWindowHeight = options.upload.image.window.height;
-		}
-
-		return config;
-	}
-
-	/**
-	 * Plugins that own a toolbar button, mapped to their CKEditor item name.
-	 *
-	 * `sycomponent` and `sytranslate` register their button from the plugin, but
-	 * CKEditor only renders it when the item reaches the toolbar: a consumer that
-	 * loads the plugin and forgets the item gets an unreachable dialog (§2.1).
-	 */
-	var PLUGIN_BUTTONS = {sycomponent: 'Sycomponent', sytranslate: 'Sytranslate'};
-
-	/**
-	 * Append the button of every loaded plugin to the toolbar.
-	 *
-	 * The consumer toolbar stays authoritative: an item that is already listed,
-	 * in any group, is left untouched, and a flat (`[['Bold']]`) toolbar is never
-	 * rewritten. The item is appended to the `insert` group, or to the last group
-	 * that has an `items` list, before a trailing separator.
-	 */
-	function ensurePluginButtons(config, extra) {
-		if (!Array.isArray(config.toolbar)) return;
-
-		var loaded = typeof extra === 'string' && extra !== '' ? extra.split(',') : [];
-		if (!loaded.length) return;
-
-		var present = {};
-		var target = null;
-		var grouped = false;
-		config.toolbar.forEach(function (group) {
-			if (!group || typeof group !== 'object' || Array.isArray(group) || !Array.isArray(group.items)) return;
-			grouped = true;
-			if (group.name === 'insert') target = group;
-			group.items.forEach(function (item) {
-				if (typeof item === 'string' && item !== '' && item !== '-') present[item] = true;
-			});
-		});
-
-		// A flat toolbar (`[['Bold']]`, configType "array") cannot host a group
-		// object: it is left untouched rather than corrupted.
-		if (config.toolbar.length > 0 && !grouped) return;
-
-		var missing = [];
-		Object.keys(PLUGIN_BUTTONS).forEach(function (plugin) {
-			if (loaded.indexOf(plugin) === -1) return;
-			if (has(present, PLUGIN_BUTTONS[plugin])) return;
-			missing.push(PLUGIN_BUTTONS[plugin]);
-		});
-		if (!missing.length) return;
-
-		if (!target) {
-			for (var i = config.toolbar.length - 1; i >= 0; i--) {
-				var group = config.toolbar[i];
-				if (group && typeof group === 'object' && Array.isArray(group.items)) {
-					target = group;
-					break;
-				}
-			}
-		}
-		if (!target) {
-			target = {name: 'insert', items: []};
-			config.toolbar.push(target);
-		}
-
-		var at = target.items.length;
-		while (at > 0 && target.items[at - 1] === '-') at--;
-		target.items.splice.apply(target.items, [at, 0].concat(missing));
-	}
-
-	/** D19 bis: mutate `CKEDITOR.dtd` after CKEditor loaded, before init. */
-	function applyPreserveEmpty(options) {
-		if (!global.CKEDITOR || !global.CKEDITOR.dtd) return;
-		var removeEmpty = global.CKEDITOR.dtd.$removeEmpty;
-		if (!removeEmpty) return;
-		options.preserveEmpty.forEach(function (name) {
-			removeEmpty[name] = false;
-		});
-	}
-
-	/**
-	 * Cache stamp of this script (`?v=`, added by `Wysiwyg\Editor`).
-	 *
-	 * The engine and the `sy*` plugins are copied together, so the stamp also
-	 * versions the plugin URLs: CKEditor asks for external plugins with a
-	 * fixed `?t=` that no release changes, and without it the browser keeps
-	 * whichever plugin file it fetched first — a stale `sycomponent.js` runs
-	 * against a new engine (or the other way round) after an upgrade.
-	 */
-	var SCRIPT_VERSION = (function () {
-		var src = typeof document !== 'undefined' && document.currentScript
-			? document.currentScript.src
-			: '';
-		if (!src) return '';
-		var match = /[?&]v=([^&#]+)/.exec(src);
-		return match ? match[1] : '';
-	})();
-
-	/**
-	 * Register neutral template lists with CKEditor (`addTemplates`).
-	 *
-	 * CKEditor keeps one `imagesPath` per definition and expects `image` to be
-	 * a file name relative to it, which is exactly the neutral shape.
-	 */
-	function registerTemplates(lists) {
-		if (!lists || lists.length === 0) return;
-		var editor = ckeditor();
-		if (typeof editor.addTemplates !== 'function') return;
-		lists.forEach(function (list) {
-			editor.addTemplates(list.name, {
-				imagesPath: list.imagesPath,
-				templates: list.templates.map(function (item) {
-					return {
-						title: item.title,
-						image: item.image,
-						description: item.description,
-						html: item.content
-					};
-				})
-			});
-		});
-	}
-
-	/** D8/V17: activate `sy*` plugins, from files shipped with the engine. */
-	function registerPlugins(options) {
-		// `sycomponent` only enters extraPlugins when components are enabled;
-		// `sytranslate` / `sywidget` are independent, so the guard is the
-		// assets directory, not the component flag.
-		if (!options.assets.plugins) return;
-		var editor = ckeditor();
-		if (!editor.plugins || typeof editor.plugins.addExternal !== 'function') return;
-		PLUGINS.forEach(function (name) {
-			if (options.extraPlugins.indexOf(name) === -1) return;
-			var path = options.assets.plugins + '/' + name + '.js';
-			if (SCRIPT_VERSION) {
-				path += (path.indexOf('?') === -1 ? '?' : '&') + 'v=' + SCRIPT_VERSION;
-			}
-			editor.plugins.addExternal(name, path);
-		});
 	}
 
 	/* ---------------------------------------------------------------------
@@ -554,7 +310,7 @@
 
 	/**
 	 * Presentation options, applied by the driver so a consumer never has to
-	 * reach into `editor.dataProcessor` from its `wysiwyg:ready` handler:
+	 * reach into the library from its `wysiwyg:ready` handler:
 	 *
 	 *   - `blocks-indent`     pretty-print `p` / `div` (indent + line breaks);
 	 *   - `image-class`       add this class to every `<img>`, both in the
@@ -601,105 +357,6 @@
 			if (stripStyle) element.setAttribute('style', '');
 		});
 	}
-
-	/** Adapter for a CKEditor 4 instance (`inline` or `replace`). */
-	function ckeditorAdapter(editor) {
-		var adapter = {
-			name: 'ckeditor',
-			raw: editor,
-			config: editor.config,
-			ready: null,
-			getData: function () { return editor.getData(); },
-			setData: function (html) {
-				if (typeof editor.setData === 'function') editor.setData(html);
-			},
-			destroy: function () {
-				try {
-					editor.destroy();
-				} catch (error) {
-					// destroy() is idempotent by contract.
-				}
-			},
-			isDirty: function () {
-				return typeof editor.checkDirty === 'function' ? !!editor.checkDirty() : false;
-			},
-			resetDirty: function () {
-				if (typeof editor.resetDirty === 'function') editor.resetDirty();
-			},
-			onChange: function (cb) { editor.on('change', cb); },
-			onBlur: function (cb) { editor.on('blur', cb); },
-			/** Reports every dialog closure; the engine applies the policy. */
-			onDialogClose: function (cb) {
-				editor.on('dialogShow', function (event) {
-					var dialog = event && event.data;
-					if (!dialog || typeof dialog.on !== 'function') return;
-					dialog.on('hide', function () {
-						cb(typeof dialog.getName === 'function' ? dialog.getName() : '', dialog);
-					});
-				});
-			}
-		};
-
-		adapter.ready = new Promise(function (resolve) {
-			var done = false;
-			var handler = function () {
-				if (done) return;
-				done = true;
-				resolve(adapter);
-			};
-			if (typeof editor.once === 'function') {
-				editor.once('instanceReady', handler);
-				// A stub or a fast instance may already be ready.
-				if (editor.status === 'ready') handler();
-			} else {
-				editor.on('instanceReady', handler);
-			}
-		});
-
-		return adapter;
-	}
-
-	var ckeditorDriver = {
-		name: 'ckeditor',
-		label: 'CKEditor',
-
-		available: function () { return !!global.CKEDITOR; },
-
-		/** D19 bis (dtd), D8/V17 (sy* plugins) and templates: before init. */
-		prepare: function (options, context) {
-			applyPreserveEmpty(options);
-			registerPlugins(options);
-			registerTemplates(context && context.templates);
-		},
-
-		/** Full CKEditor configuration, plugin contract included. */
-		config: function (options, context) {
-			var config = buildConfig(options);
-			// The sycomponent plugin reads its insertion allowlist from
-			// `editor.config.components`; keep the normalized PHP contract.
-			config.components = clone(options.components);
-			if (options.components.enabled && options.assets.plugins) {
-				// CKEditor prefixes a relative icon path with its basePath,
-				// so the icon must be an absolute URL (D19 quinquies).
-				config.syComponentIcon = options.assets.plugins.replace(/\/+$/, '') + '/sycomponent.svg';
-			}
-			if (Object.keys(context.componentSlots).length > 0) config.syComponentSlots = context.componentSlots;
-			if (Object.keys(context.renderedComponents).length > 0) config.syRenderedComponents = context.renderedComponents;
-			// A consumer that names its templates keeps the last word.
-			if (config.templates === undefined && context.templates.length > 0) {
-				config.templates = context.templates.map(function (list) { return list.name; }).join(',');
-			}
-			return config;
-		},
-
-		mount: function (element, id, options, config) {
-			var ck = ckeditor();
-			var editor = options.mode === 'classic' ? ck.replace(id, config) : ck.inline(id, config);
-			if (!editor) return null;
-			applyPresentation(editor, options);
-			return ckeditorAdapter(editor);
-		}
-	};
 
 	/** Drivers known to the engine, in resolution order. */
 	/* ---------------------------------------------------------------------
@@ -990,14 +647,32 @@
 		// The insertion frame and its "+" buttons live in `syplugins` too.
 		if (options.insertLine) return true;
 		// The `sytemplate` toolbar button (dialog + preview) as well.
-		if (options.templates || options.templatesJson.length > 0) return true;
+		if (options.templatesJson.length > 0) return true;
 		return options.extraPlugins.some(function (name) {
 			return name === 'sycomponent' || name === 'sytranslate' || name === 'sywidget' || name === 'creatediv';
 		});
 	}
 
 	/**
-	 * `syplugins.js` URL, versioned like the CKEditor plugins (C112) and made
+	 * Cache stamp of this script (`?v=`, added by `Wysiwyg\Editor`).
+	 *
+	 * The engine and the `syplugins` file are copied together, so the stamp
+	 * also versions the plugin URL: a CDN asset answers with a long TTL that
+	 * no release changes, and without it the browser keeps whichever plugin
+	 * file it fetched first — a stale `syplugins.js` runs against a new engine
+	 * (or the other way round) after an upgrade.
+	 */
+	var SCRIPT_VERSION = (function () {
+		var src = typeof document !== 'undefined' && document.currentScript
+			? document.currentScript.src
+			: '';
+		if (!src) return '';
+		var match = /[?&]v=([^&#]+)/.exec(src);
+		return match ? match[1] : '';
+	})();
+
+	/**
+	 * `syplugins.js` URL, versioned like every engine asset and made
 	 * absolute.
 	 *
 	 * HugeRTE resolves a relative `external_plugins` URL against `base_url`,
@@ -1061,12 +736,9 @@
 		config: function (options, context) {
 			var config = clone(options.config || {});
 
-			// No ACF: `valid_elements: '*[*]'` is the POC-proven equivalent of
-			// `allowedContent: {'@dtd': true}`. Empty icons need their own
-			// declaration, HugeRTE drops an empty span otherwise (D19 bis).
-			if (config.valid_elements === undefined && options.allowedContent) {
-				config.valid_elements = '*[*]';
-			}
+			// Schema: the consumer owns `valid_elements` / `invalid_elements`
+			// through `config`; only the empty tags are engine-level, because
+			// HugeRTE drops an empty `<span>` or `<i>` (an icon) without them.
 			if (config.extended_valid_elements === undefined && options.preserveEmpty.length > 0) {
 				config.extended_valid_elements = options.preserveEmpty.map(function (name) {
 					return name + '[*]';
@@ -1142,7 +814,7 @@
 			// are derived from `assets.editor-js`, so a consumer only names
 			// its script (CDN or self-hosted, same layout).
 			if (config.base_url === undefined) {
-				var script = options.assets.editorJs || options.assets.ckeditorJs || '';
+				var script = options.assets.editorJs || '';
 				var slash = script.lastIndexOf('/');
 				if (slash > 0) config.base_url = script.slice(0, slash);
 			}
@@ -1235,20 +907,16 @@
 	};
 
 	/**
-	 * Registered drivers, in auto-detection order.
-	 *
-	 * CKEditor comes first on purpose: `driver: "auto"` is the 1.x default and
-	 * a page that still loads CKEditor must keep using it. A project that
-	 * migrates either drops the CKEditor script (auto-detection then picks
-	 * HugeRTE) or sets `driver: "hugerte"`.
+	 * Registered drivers. HugeRTE is the only one since 3.0.0, so `auto` and
+	 * `hugerte` name the same driver.
 	 */
-	var DRIVERS = {ckeditor: ckeditorDriver, hugerte: hugerteDriver};
+	var DRIVERS = {hugerte: hugerteDriver};
 
 	/**
 	 * Resolve the driver: `dependencies.driver` (an object, or a registered
 	 * name) wins over the `driver` option, `"auto"` picks the first available
-	 * one. Tests inject a fake one; CKEditor stays the fallback so its own
-	 * error is reported when no library is loaded.
+	 * one. Tests inject a fake one; an unknown or unavailable name is an error,
+	 * never a silent fallback.
 	 */
 	function resolveDriver(requested) {
 		if (requested && typeof requested === 'object' && typeof requested.mount === 'function') return requested;
@@ -1260,7 +928,7 @@
 		for (var i = 0; i < names.length; i++) {
 			if (DRIVERS[names[i]].available()) return DRIVERS[names[i]];
 		}
-		return ckeditorDriver;
+		throw new Error('SyWysiwyg: no editor library is loaded (hugerte.min.js is missing)');
 	}
 
 	/* ---------------------------------------------------------------------

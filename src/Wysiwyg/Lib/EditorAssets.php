@@ -2,7 +2,7 @@
 namespace Sy\Bootstrap\Wysiwyg\Lib;
 
 /**
- * CKEditor asset locations.
+ * Editor asset locations.
  *
  * Every value can be overridden by an application constant, so a project can
  * host the editor on a CDN or under another path. When neither the constant
@@ -24,22 +24,12 @@ class EditorAssets {
 	}
 
 	/**
-	 * CKEditor 4 main script URL.
-	 *
-	 * @return string
-	 */
-	public static function js() {
-		if (defined('CKEDITOR_JS')) return CKEDITOR_JS;
-		return 'https://cdn.ckeditor.com/4.22.1/full-all/ckeditor.js';
-	}
-
-	/**
-	 * HugeRTE main script URL (MIT fork of TinyMCE 6, Lot 2).
+	 * HugeRTE main script URL (MIT fork of TinyMCE 6).
 	 *
 	 * Pinned jsDelivr build: the POC validated 1.0.15, and the CDN avoids
 	 * vendoring a 1.5 MB tree in every project (`@sy install` only copies the
-	 * engine and its plugins). `WYSIWYG_EDITOR_JS` overrides both this URL and
-	 * the CKEditor one, so a project can self-host either driver.
+	 * engine and its plugins). `WYSIWYG_EDITOR_JS` overrides it, so a project
+	 * can self-host the editor.
 	 *
 	 * @return string
 	 */
@@ -47,17 +37,6 @@ class EditorAssets {
 		if (defined('WYSIWYG_EDITOR_JS')) return WYSIWYG_EDITOR_JS;
 		if (defined('HUGERTE_JS')) return HUGERTE_JS;
 		return 'https://cdn.jsdelivr.net/npm/hugerte@1.0.15/hugerte.min.js';
-	}
-
-	/**
-	 * CKEditor 4 installation root (plugins, templates, skins).
-	 *
-	 * @return string
-	 */
-	public static function root() {
-		if (defined('CKEDITOR_ROOT')) return CKEDITOR_ROOT;
-		self::requireWebRoot();
-		return WEB_ROOT . '/assets/ckeditor';
 	}
 
 	/**
@@ -79,11 +58,11 @@ class EditorAssets {
 	 * Version stamp of the engine assets.
 	 *
 	 * `Wysiwyg\Editor` loads the engine with `?v=<stamp>` and the engine
-	 * forwards the stamp to the `sy*` plugin URLs. Without it, an upgraded
-	 * install keeps the files the browser already fetched: CKEditor requests
-	 * external plugins with a fixed `?t=`, and nothing else versioned the
-	 * engine itself, so a new plugin could run against a stale engine (or the
-	 * other way round) after a release.
+	 * forwards the stamp to the `syplugins` URL. Without it, an upgraded
+	 * install keeps the files the browser already fetched — a CDN asset
+	 * answers with a long TTL and nothing else versioned the engine itself —
+	 * so a new plugin could run against a stale engine (or the other way
+	 * round) after a release.
 	 *
 	 * The stamp is the installed package version, then the engine file mtime;
 	 * `WYSIWYG_VERSION` overrides both when a project ships the files itself.

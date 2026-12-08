@@ -19,8 +19,8 @@ class EditorTest extends TestCase {
 		return new Editor(array_merge([
 			'element-id' => 'article-content',
 			'assets'     => [
-				'engine'      => '/assets/js/wysiwyg.js',
-				'ckeditor-js' => '/assets/ckeditor/ckeditor.js',
+				'engine'    => '/assets/js/wysiwyg.js',
+				'editor-js' => '/assets/hugerte/hugerte.min.js',
 			],
 		], $overrides));
 	}
@@ -75,21 +75,21 @@ class EditorTest extends TestCase {
 	}
 
 	/**
-	 * D19 bis: preserve-empty mutates CKEDITOR.dtd, so ckeditor.js must be
-	 * loaded before the engine, and both before the inline call.
+	 * The editor library must be loaded before the engine, and both before
+	 * the inline call: the engine reads the library global when it mounts.
 	 */
-	public function testCkeditorIsLoadedBeforeTheEngine() {
+	public function testTheEditorScriptIsLoadedBeforeTheEngine() {
 		$links = $this->editor()->getJsLinks();
 
 		$this->assertSame([], $links[Editor::JS_TOP]);
 		$urls = array_map(function ($link) { return $link['url']; }, array_values($links[Editor::JS_BOTTOM]));
-		$this->assertSame('/assets/ckeditor/ckeditor.js', $urls[0]);
+		$this->assertSame('/assets/hugerte/hugerte.min.js', $urls[0]);
 		$this->assertStringStartsWith('/assets/js/wysiwyg.js?v=', $urls[1]);
 	}
 
 	/**
-	 * CKEditor requests external plugins with a fixed `?t=`: without a stamp on
-	 * the engine URL, an upgrade keeps running the previous engine or plugin.
+	 * A CDN asset answers with a long TTL: without a stamp on the engine URL,
+	 * an upgrade keeps running the previous engine or plugin.
 	 */
 	/**
 	 * Lot 2: `assets.editor-js` is neutral, so the same component loads
@@ -120,7 +120,7 @@ class EditorTest extends TestCase {
 	public function testEngineUrlKeepsAnExistingQueryString() {
 		$urls = array_values($this->editor(['assets' => [
 			'engine'      => '/assets/js/wysiwyg.js?theme=dark',
-			'ckeditor-js' => '/assets/ckeditor/ckeditor.js',
+			'editor-js' => '/assets/hugerte/hugerte.min.js',
 		]])->getJsLinks()[Editor::JS_BOTTOM]);
 
 		$this->assertStringStartsWith('/assets/js/wysiwyg.js?theme=dark&v=', $urls[1]['url']);

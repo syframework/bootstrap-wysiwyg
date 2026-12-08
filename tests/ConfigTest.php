@@ -21,7 +21,7 @@ class ConfigTest extends TestCase {
 			'element-id' => 'article-content',
 			'assets'     => [
 				'engine'      => '/assets/js/wysiwyg.js',
-				'ckeditor-js' => 'https://cdn.ckeditor.com/4.22.1/full-all/ckeditor.js',
+				'editor-js'   => 'https://cdn.jsdelivr.net/npm/hugerte@1.0.15/hugerte.min.js',
 			],
 		], $overrides);
 	}
@@ -41,11 +41,8 @@ class ConfigTest extends TestCase {
 		$this->assertNull($config['csrf']);
 		$this->assertSame(0, $config['csrfRefresh']);
 		$this->assertSame([], $config['config']);
-		$this->assertNull($config['allowedContent']);
 		$this->assertSame(['span', 'i'], $config['preserveEmpty']);
 		$this->assertTrue($config['normalizeEmptyBlocks']);
-		$this->assertNull($config['templates']);
-		$this->assertSame([], $config['templatesFiles']);
 		$this->assertSame([], $config['templatesJson']);
 		$this->assertSame([], $config['extraPlugins']);
 		$this->assertSame([], $config['removePlugins']);
@@ -275,7 +272,7 @@ class ConfigTest extends TestCase {
 
 	/**
 	 * Lot 1.3: the neutral template list is a plain URL, independent of the
-	 * editor assets root, with `{LANG}` substituted like `templates-files`.
+	 * editor assets root, with `{LANG}` substituted by PHP.
 	 */
 	public function testTemplatesJsonIsAListOfUrls() {
 		$config = Config::resolve($this->options([
@@ -284,16 +281,6 @@ class ConfigTest extends TestCase {
 
 		// tests/conf.php defines LANG = 'fr'.
 		$this->assertSame(['/assets/wysiwyg/templates/article/fr.json'], $config['templatesJson']);
-	}
-
-	public function testTemplatesJsonDoesNotRequireTheEditorRoot() {
-		$config = Config::resolve([
-			'element-id' => 'article-content',
-			'assets'     => ['engine' => '/assets/js/wysiwyg.js', 'ckeditor-js' => '/ckeditor.js'],
-			'templates-json' => ['/assets/wysiwyg/templates/article/fr.json'],
-		])->toArray();
-
-		$this->assertSame('/assets/wysiwyg/templates/article/fr.json', $config['templatesJson'][0]);
 	}
 
 	public function testTemplatesJsonMustBeAListOfStrings() {
@@ -343,7 +330,7 @@ class ConfigTest extends TestCase {
 	public function testEngineIsRequired() {
 		$this->expectException(InvalidArgumentException::class);
 		$this->expectExceptionMessage('assets.engine');
-		Config::resolve(['element-id' => 'article-content', 'assets' => ['ckeditor-js' => '/ckeditor.js']]);
+		Config::resolve(['element-id' => 'article-content', 'assets' => ['editor-js' => '/hugerte.min.js']]);
 	}
 
 	public function testEditorJsIsRequired() {
@@ -353,19 +340,17 @@ class ConfigTest extends TestCase {
 	}
 
 	/**
-	 * Lot 2: the editor script has a neutral name, and the CKEditor-branded
-	 * one stays accepted so a 1.x consumer keeps working.
+	 * The editor script has one neutral name (`assets.editor-js`): the
+	 * CKEditor-branded alias is gone with the driver.
 	 */
-	public function testEditorJsHasANeutralNameAndACkeditorAlias() {
-		$neutral = Config::resolve([
+	public function testEditorJsHasANeutralName() {
+		$config = Config::resolve([
 			'element-id' => 'article-content',
 			'assets'     => ['engine' => '/wysiwyg.js', 'editor-js' => 'https://cdn.example/hugerte.min.js'],
 		])->toArray();
-		$this->assertSame('https://cdn.example/hugerte.min.js', $neutral['assets']['editorJs']);
-		$this->assertSame('https://cdn.example/hugerte.min.js', $neutral['assets']['ckeditorJs']);
 
-		$legacy = Config::resolve($this->options())->toArray();
-		$this->assertSame('https://cdn.ckeditor.com/4.22.1/full-all/ckeditor.js', $legacy['assets']['editorJs']);
+		$this->assertSame('https://cdn.example/hugerte.min.js', $config['assets']['editorJs']);
+		$this->assertSame(['engine', 'editorJs', 'plugins'], array_keys($config['assets']));
 	}
 
 	public function testDriverDefaultsToAutoAndRejectsAnUnknownOne() {
@@ -455,41 +440,6 @@ class ConfigTest extends TestCase {
 		$this->assertStringContainsString('\u003C', $config->json());
 	}
 
-	public function testAllowedContent() {
-		$this->assertNull(Config::resolve($this->options())->toArray()['allowedContent']);
-		$this->assertTrue(Config::resolve($this->options(['allowed-content' => true]))->toArray()['allowedContent']);
-
-		$acf = ['$1' => ['elements' => ['@dtd' => true], 'styles' => false, 'classes' => true]];
-		$this->assertSame($acf, Config::resolve($this->options(['allowed-content' => $acf]))->toArray()['allowedContent']);
-
-		$this->expectException(InvalidArgumentException::class);
-		Config::resolve($this->options(['allowed-content' => 'true']));
-	}
-
-	public function testTemplatesFilesSubstitution() {
-		$config = Config::resolve($this->options([
-			'assets' => [
-				'engine'        => '/assets/js/wysiwyg.js',
-				'ckeditor-js'   => '/assets/ckeditor/ckeditor.js',
-				'ckeditor-root' => '/sub/assets/ckeditor',
-			],
-			'templates'       => 'bootstrap-article',
-			'templates-files' => ['{CKEDITOR_ROOT}/templates/article/js/{LANG}.js'],
-		]));
-
-		$this->assertSame(
-			['/sub/assets/ckeditor/templates/article/js/fr.js'],
-			$config->toArray()['templatesFiles']
-		);
-		$this->assertSame('bootstrap-article', $config->toArray()['templates']);
-	}
-
-	public function testCkeditorRootIsRequiredWithTemplates() {
-		$this->expectException(InvalidArgumentException::class);
-		$this->expectExceptionMessage('assets.ckeditor-root');
-		Config::resolve($this->options(['templates' => 'bootstrap-article']));
-	}
-
 	public function testPluginsIsRequiredWhenComponentsAreEnabled() {
 		$this->expectException(InvalidArgumentException::class);
 		$this->expectExceptionMessage('assets.plugins');
@@ -501,17 +451,16 @@ class ConfigTest extends TestCase {
 		$this->assertFalse(Config::resolve($this->options(['normalize-empty-blocks' => false]))->toArray()['normalizeEmptyBlocks']);
 	}
 
-	public function testEveryCkeditorOptionSurvivesTheMapping() {
+	public function testEveryConsumerConfigKeySurvivesTheMapping() {
 		$options = [
-			'removeButtons'          => 'Source,-,Bold',
-			'extraAllowedContent'    => 'div[data-x]',
-			'format_tags'            => 'p;h2;h3',
-			'justifyClasses'         => ['text-left', 'text-right'],
-			'disallowedContent'      => 'script; *[on*]',
-			'title'                  => false,
-			'entities'               => false,
-			'startupFocus'           => true,
-			'clipboard_handleImages' => false,
+			'valid_elements'          => '*[*]',
+			'extended_valid_elements' => 'span[*],i[*]',
+			'invalid_elements'        => 'script,style',
+			'block_formats'           => 'Paragraphe=p;Titre 1=h1',
+			'menubar'                 => false,
+			'height'                  => 480,
+			'entity_encoding'         => 'raw',
+			'relative_urls'           => false,
 		];
 
 		$config = Config::resolve($this->options(['config' => $options]))->toArray();
@@ -523,7 +472,7 @@ class ConfigTest extends TestCase {
 		$config = Config::resolve($this->options([
 			'assets'     => [
 				'engine'      => '/assets/js/wysiwyg.js',
-				'ckeditor-js' => '/ckeditor.js',
+				'editor-js' => '/hugerte.min.js',
 				'plugins'     => '/assets/js/plugins',
 			],
 			'components' => [
@@ -553,7 +502,7 @@ class ConfigTest extends TestCase {
 		$config = Config::resolve($this->options([
 			'assets'     => [
 				'engine'      => '/assets/js/wysiwyg.js',
-				'ckeditor-js' => '/ckeditor.js',
+				'editor-js' => '/hugerte.min.js',
 				'plugins'     => '/assets/js/plugins',
 			],
 			'components' => [
@@ -570,7 +519,7 @@ class ConfigTest extends TestCase {
 		$config = Config::resolve($this->options([
 			'assets'     => [
 				'engine'      => '/assets/js/wysiwyg.js',
-				'ckeditor-js' => '/ckeditor.js',
+				'editor-js' => '/hugerte.min.js',
 				'plugins'     => '/assets/js/plugins',
 			],
 			'components' => [
@@ -590,7 +539,7 @@ class ConfigTest extends TestCase {
 		$config = Config::resolve($this->options([
 			'assets'     => [
 				'engine'      => '/assets/js/wysiwyg.js',
-				'ckeditor-js' => '/ckeditor.js',
+				'editor-js' => '/hugerte.min.js',
 				'plugins'     => '/assets/js/plugins',
 			],
 			'components' => ['enabled' => true, 'allowlist' => ['A\\B']],
@@ -603,7 +552,7 @@ class ConfigTest extends TestCase {
 		$config = Config::resolve($this->options([
 			'assets'     => [
 				'engine'      => '/assets/js/wysiwyg.js',
-				'ckeditor-js' => '/ckeditor.js',
+				'editor-js' => '/hugerte.min.js',
 				'plugins'     => '/assets/js/plugins',
 			],
 			'components' => ['enabled' => true, 'allowlist' => ['A\\B'], 'strict' => true],
@@ -616,7 +565,7 @@ class ConfigTest extends TestCase {
 		$config = Config::resolve($this->options([
 			'assets'     => [
 				'engine'      => '/assets/js/wysiwyg.js',
-				'ckeditor-js' => '/ckeditor.js',
+				'editor-js' => '/hugerte.min.js',
 				'plugins'     => '/assets/js/plugins',
 			],
 			'components' => [
@@ -633,7 +582,7 @@ class ConfigTest extends TestCase {
 		$config = Config::resolve($this->options([
 			'assets'          => [
 				'engine'      => '/assets/js/wysiwyg.js',
-				'ckeditor-js' => '/ckeditor.js',
+				'editor-js' => '/hugerte.min.js',
 			],
 			'translations'    => ['hello' => 'bonjour'],
 			'translate-url'   => '/api/content-translation',
@@ -651,7 +600,7 @@ class ConfigTest extends TestCase {
 		$config = Config::resolve($this->options([
 			'assets' => [
 				'engine'      => '/assets/js/wysiwyg.js',
-				'ckeditor-js' => '/ckeditor.js',
+				'editor-js' => '/hugerte.min.js',
 			],
 		]))->toArray();
 
@@ -662,7 +611,7 @@ class ConfigTest extends TestCase {
 		$config = Config::resolve($this->options([
 			'assets'     => [
 				'engine'      => '/assets/js/wysiwyg.js',
-				'ckeditor-js' => '/ckeditor.js',
+				'editor-js' => '/hugerte.min.js',
 				'plugins'     => '/assets/js/plugins',
 			],
 			'components' => [

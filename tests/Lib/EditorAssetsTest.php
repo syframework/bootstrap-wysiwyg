@@ -29,11 +29,6 @@ class EditorAssetsTest extends TestCase {
 		$this->assertSame('2026.11', $output);
 	}
 
-	public function testJsFallsBackToCdn() {
-		$this->assertStringContainsString('cdn.ckeditor.com', EditorAssets::js());
-		$this->assertStringEndsWith('/ckeditor.js', EditorAssets::js());
-	}
-
 	public function testHugerteIsThePinnedCdnBuild() {
 		$this->assertSame('https://cdn.jsdelivr.net/npm/hugerte@1.0.15/hugerte.min.js', EditorAssets::hugerte());
 	}
@@ -45,10 +40,6 @@ class EditorAssetsTest extends TestCase {
 		);
 
 		$this->assertSame('https://cdn.example/hugerte.min.js', $output);
-	}
-
-	public function testRootDefaultsToWebRoot() {
-		$this->assertSame('/webroot/assets/ckeditor', EditorAssets::root());
 	}
 
 	public function testTemplatesDefaultsToWebRoot() {
@@ -74,7 +65,6 @@ class EditorAssetsTest extends TestCase {
 	public static function missingWebRootProvider() {
 		return [
 			'engine'    => ['engine'],
-			'root'      => ['root'],
 			'plugins'   => ['plugins'],
 			'templates' => ['templates'],
 		];
@@ -84,16 +74,14 @@ class EditorAssetsTest extends TestCase {
 		$output = $this->runIsolated(
 			'define("WYSIWYG_ENGINE", "https://cdn.example/wysiwyg.js");'
 			. 'define("WYSIWYG_PLUGINS", "https://cdn.example/plugins");'
-			. 'define("CKEDITOR_JS", "https://cdn.example/ckeditor.js");'
-			. 'define("CKEDITOR_ROOT", "https://cdn.example/ckeditor");'
+			. 'define("HUGERTE_JS", "https://cdn.example/hugerte.min.js");'
 			. 'echo \\Sy\\Bootstrap\\Wysiwyg\\Lib\\EditorAssets::engine(), "|",'
 			. '\\Sy\\Bootstrap\\Wysiwyg\\Lib\\EditorAssets::plugins(), "|",'
-			. '\\Sy\\Bootstrap\\Wysiwyg\\Lib\\EditorAssets::js(), "|",'
-			. '\\Sy\\Bootstrap\\Wysiwyg\\Lib\\EditorAssets::root();'
+			. '\\Sy\\Bootstrap\\Wysiwyg\\Lib\\EditorAssets::hugerte();'
 		);
 
 		$this->assertSame(
-			'https://cdn.example/wysiwyg.js|https://cdn.example/plugins|https://cdn.example/ckeditor.js|https://cdn.example/ckeditor',
+			'https://cdn.example/wysiwyg.js|https://cdn.example/plugins|https://cdn.example/hugerte.min.js',
 			$output
 		);
 	}

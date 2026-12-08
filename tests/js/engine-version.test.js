@@ -1,7 +1,7 @@
 /**
- * Asset cache stamp: the engine versions the `sy*` plugin URLs with the `?v=`
- * it was loaded with, so an upgrade never runs a plugin the browser kept from
- * the previous release (CKEditor asks for external plugins with a fixed `?t=`).
+ * Asset cache stamp: the engine versions the `syplugins` URL with the `?v=` it
+ * was loaded with, so an upgrade never runs a plugin the browser kept from the
+ * previous release (a CDN asset answers with a long TTL).
  *
  * The stamp is read once, when the engine executes, so this file stubs
  * `document.currentScript` *before* importing it. The shared helpers import the
@@ -9,7 +9,7 @@
  */
 
 import {afterEach, describe, expect, it} from 'vitest';
-import {installCkeditor} from './stubs/ckeditor.js';
+import {installHugerte} from './stubs/hugerte.js';
 
 const ENGINE_URL = 'http://localhost/assets/js/wysiwyg.js?v=1.10.2';
 
@@ -23,8 +23,7 @@ const OPTIONS = {
 	components: {enabled: true, allowlist: ['A\\B']},
 	assets: {
 		engine: '/assets/js/wysiwyg.js',
-		ckeditorJs: '/assets/ckeditor/ckeditor.js',
-		ckeditorRoot: '/assets/ckeditor',
+		editorJs: '/hugerte.min.js',
 		plugins: '/assets/js/plugins',
 	},
 };
@@ -44,7 +43,8 @@ async function startEngine() {
 		configurable: true,
 	});
 
-	installCkeditor();
+	delete window.hugerte;
+	installHugerte();
 	await import('../../assets/js/wysiwyg.js');
 
 	const element = document.createElement('div');
@@ -65,9 +65,7 @@ describe('engine — asset cache stamp', () => {
 	it('forwards the version it was loaded with to the plugin URLs', async () => {
 		await startEngine();
 
-		expect(window.CKEDITOR.__externalPlugins).toEqual([
-			{name: 'sycomponent', path: '/assets/js/plugins/sycomponent.js?v=1.10.2'},
-			{name: 'sytranslate', path: '/assets/js/plugins/sytranslate.js?v=1.10.2'},
-		]);
+		const url = window.hugerte.__calls[0].init.external_plugins.syplugins;
+		expect(url).toContain('/assets/js/plugins/hugerte/syplugins.js?v=1.10.2');
 	});
 });
