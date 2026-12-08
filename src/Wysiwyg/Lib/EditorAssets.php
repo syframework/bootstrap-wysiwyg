@@ -91,7 +91,7 @@ class EditorAssets {
 	}
 
 	/**
-	 * CKEditor plugins delivered by the framework.
+	 * The `sy*` plugins delivered by the framework.
 	 *
 	 * @return string
 	 */

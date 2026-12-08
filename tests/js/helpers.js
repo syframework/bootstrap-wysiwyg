@@ -99,7 +99,7 @@ export function createNet(routes = {}) {
 	return net;
 }
 
-/** Let queued promise callbacks run (CKEditor's `instanceReady` is async). */
+/** Let queued promise callbacks run (`init` is asynchronous in the real drivers). */
 export function flush() {
 	return new Promise((resolve) => setTimeout(resolve, 0));
 }

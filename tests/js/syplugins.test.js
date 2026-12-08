@@ -4,7 +4,7 @@
  * The plugin runs on the editing DOM and on two serialization hooks, so the
  * tests drive it the way HugeRTE does: `init` + `SetContent` to mask, and the
  * `GetContent` event to unmask. The plugin file is evaluated against the
- * HugeRTE stub, exactly like `sywidget.test.js` does for CKEditor.
+ * HugeRTE stub, which exposes the API surface the plugin touches.
  */
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';

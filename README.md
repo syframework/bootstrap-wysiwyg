@@ -9,8 +9,9 @@ depends on `sy/bootstrap` for the generic API, upload and image helpers;
 `sy/bootstrap` never depends on this package.
 
 `3.0.0` removed the CKEditor 4 driver: `assets/js/wysiwyg.js` only knows
-HugeRTE, the CKEditor 4 plugins and the `{ '@dtd': true }` ACF dialect are
-gone, and the schema is expressed with the native HugeRTE keys
+HugeRTE, the CKEditor 4 plugin files are gone (their behaviour lives in
+`assets/js/plugins/hugerte/syplugins.js`), the `{ '@dtd': true }` ACF dialect
+is gone, and the schema is expressed with the native HugeRTE keys
 (`valid_elements`, `extended_valid_elements`, `invalid_elements`) passed
 through the `config` option.
 
@@ -154,8 +155,9 @@ All events are dispatched on `document`, with `elementId` in the detail (never
 `wysiwyg:ready`, `wysiwyg:start`, `wysiwyg:change`, `wysiwyg:save`,
 `wysiwyg:saved`, `wysiwyg:error`, `wysiwyg:stopped`, `wysiwyg:destroyed`.
 
-`wysiwyg:ready` is the only extension point for CKEditor customisation
-(`dataProcessor.writer`, `insertElement`, dialogs): listeners must filter on
+`wysiwyg:ready` is the only extension point for editor customisation (HugeRTE
+options, `editor.on(...)`, schema rules), and `detail.editor` is the library
+instance: listeners must filter on
 `detail.elementId`, because several editors can live on the same page.
 `wysiwyg:save` carries a mutable `detail.content`: a listener may replace it
 before the POST.
@@ -171,7 +173,7 @@ destroy() clears timers and listeners -> destroyed (idempotent)
 
 - `load-url` is authoritative: a failed, invalid or content-less load aborts
   `start()`; the engine never falls back to the page DOM. Without `load-url`,
-  a non-empty `content` snapshot is re-applied before CKEditor starts, so
+  a non-empty `content` snapshot is re-applied before the editor starts, so
   runtime-injected markup (ads, widgets) is never imported into the editor;
 - the body is always `content`, `csrf`, then `save-data`: the engine adds no
   `id`, business identity travels through `save-data`;
@@ -231,7 +233,7 @@ What the driver maps:
 | `mode` | `inline: true` + `target`, or a classic editor |
 | `config.valid_elements` / `invalid_elements` | forwarded as-is: the schema belongs to the consumer, the engine never translates it |
 | `preserve-empty` | `extended_valid_elements: 'span[*],i[*]'` |
-| `templates-json` | `templates: [{title, description, content}]` (the screenshot is CKEditor-only) |
+| `templates-json` | `templates: [{title, description, content}]` (the screenshot field is dropped) |
 | `image-class` | added on `SetContent`, `ExecCommand` and in `GetContent` |
 | `image-strip-style` | drops `width` / `height` (attributes and CSS) at the same hooks |
 | `upload.image.upload` | `images_upload_handler` → multipart `POST` to `FileManager`, JSON answer |
@@ -576,13 +578,16 @@ present in the allowlist; a widget whose component was removed shows a localized
 notice and is left untouched. The toolbar icon is the cube SVG at
 `assets/js/plugins/sycomponent.svg`, copied next to the plugin file.
 
-The plugins ship `lang/en.js` and `lang/fr.js` (`sycomponent` and `sytranslate`
-namespaces); CKEditor loads the file that matches `config.language`, so the
-consumer can align the dialog with the user's interface language. A plugin must
-declare `lang` for CKEditor to fetch the file. `sycomponent` only masks its own
-widget instances: `widgets.instanceCreated` fires for every widget of the
-editor, so the handler filters on `widget.name`. The Article consumer uses the connected user's `language`
-when available and falls back to the display language for guests.
+The UI language pack is `assets/js/plugins/hugerte/langs/fr.js`: HugeRTE loads
+`<base_url>/langs/<code>.js`, which the CDN build does not publish, so `Config`
+points `language_url` at the shipped file when the consumer asks for a language
+we ship (English is the HugeRTE default and needs no file). A `language_url` set
+by the consumer always wins, and an unknown language is left alone rather than
+pointed at a 404. The dialog labels come from the same pack. `sycomponent` only
+touches the nodes carrying `data-sycomponent`: the mask/unmask pass walks the
+editing DOM between `SetContent` and `GetContent`, so any other markup is left
+as the author wrote it. The Article consumer uses the connected user's
+`language` when available and falls back to the display language for guests.
 
 ### Translation and locked-widget plugins
 
@@ -633,13 +638,13 @@ define('WYSIWYG_UPLOAD_EXTENSIONS', [
 
 The `article`, `content` and `place` keys are editor types, not record ids.
 Executable extensions (`php`, `html`, `svg`, `js`, ...) are always rejected.
-Validation is server-side; CKEditor is not trusted.
+Validation is server-side; the editor is not trusted.
 
 ## Tests
 
 ```
 composer test    # PHP: engine, backend, upload policy and component rendering
-npm test         # JS: engine, on jsdom with a CKEditor stub (npm install first)
+npm test         # JS: engine, on jsdom with a HugeRTE stub (npm install first)
 ```
 
 ## License

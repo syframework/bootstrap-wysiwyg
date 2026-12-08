@@ -11,7 +11,7 @@ use InvalidArgumentException;
  * engine never reads a PHP option name, and an unknown PHP option is ignored
  * rather than forwarded.
  *
- * Nothing in the output can be a PHP object. `config` carries a CKEditor
+ * Nothing in the output can be a PHP object. `config` carries the editor
  * configuration that the engine merges into its own options, so an object
  * would silently become `{}` in JSON; values are checked recursively.
  */
@@ -568,7 +568,7 @@ class Config {
 	}
 
 	/**
-	 * CKEditor configuration: any structure of scalars and arrays, no object.
+	 * Editor configuration: any structure of scalars and arrays, no object.
 	 *
 	 * @param mixed $value
 	 * @param string $name

@@ -4,8 +4,7 @@
  * stays undefined — and checks the parts the core owns: mount order, event
  * details, dirty state, autosave, save/stop/destroy.
  *
- * The CKEditor driver keeps its own coverage in `config.test.js`,
- * the `stubs/hugerte.js` assertions.
+ * The HugeRTE driver keeps its own coverage in `hugerte.test.js`.
  */
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -17,7 +16,7 @@ let fake;
 
 beforeEach(() => {
 	cleanup();
-	// No CKEditor in the document: the seam must not need one.
+	// No editor library in the document: the seam must not need one.
 	fake = createFakeDriver();
 	events = recordEvents(['ready', 'start', 'change', 'save', 'saved', 'error', 'stopped', 'destroyed']);
 });

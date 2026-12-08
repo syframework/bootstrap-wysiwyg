@@ -9,12 +9,12 @@ use Sy\Component\WebComponent;
  * Renders the editor container and hands the options to the JS engine.
  *
  * The component owns three things: the container element, the two script
- * links (CKEditor, then the engine), and the single inline call that creates
+ * links (the driver library, then the engine), and the single inline call that creates
  * the instance. It knows nothing about the application: no `Project\`, no
  * route, no upload directory. Only `Config` reads the option names.
  *
  * `editable => false` renders the container and nothing else: a reader without
- * the update right gets sanitized HTML, no CKEditor download and no engine.
+ * the update right gets sanitized HTML, no driver download and no engine.
  */
 class Editor extends WebComponent {
 
@@ -34,7 +34,7 @@ class Editor extends WebComponent {
 
 		if (!$this->config->editable()) return;
 
-		// The driver library first (`assets.editor-js`: CKEditor 4 or HugeRTE),
+		// The driver library first (`assets.editor-js`: HugeRTE since 3.0.0),
 		// the engine second. Both at the bottom, so the inline call below runs
 		// after the two files are parsed and executed.
 		$this->addJsLink($this->config->asset('editorJs'), ['position' => self::JS_BOTTOM]);
@@ -69,8 +69,8 @@ class Editor extends WebComponent {
 	 * Engine URL, stamped with the asset version.
 	 *
 	 * The engine forwards the stamp to the `sy*` plugin URLs it registers, so
-	 * engine and plugins are always refreshed together: CKEditor asks for
-	 * external plugins with a fixed `?t=`, which no release ever changes.
+	 * engine and plugins are always refreshed together: a plugin URL built
+	 * without the stamp would keep a stale copy in the browser cache.
 	 *
 	 * @return string
 	 */
