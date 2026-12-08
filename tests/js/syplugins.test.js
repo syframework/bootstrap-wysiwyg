@@ -31,8 +31,15 @@ function boot(sy = {}, html = '<p>page</p>', stubOptions = {}, initOptions = {})
 	});
 }
 
-/** Serialize like the editor does: the `GetContent` hooks rewrite `content`. */
+/**
+ * Serialize like the editor does.
+ *
+ * `BeforeGetContent` fires before HugeRTE walks the DOM (`syplugins` detaches
+ * the locked blocks there, so the serializer never sees them), `GetContent`
+ * rewrites `content` afterwards.
+ */
 function serialize() {
+	editor.fire('BeforeGetContent');
 	const event = {content: editor.getBody().innerHTML};
 	editor.fire('GetContent', event);
 	return event.content;
@@ -142,6 +149,63 @@ describe('data-sylock="html"', () => {
 		expect(html).toContain('<div data-sylock="html"><strong>locked</strong></div>');
 		expect(html).not.toContain('contenteditable');
 		expect(html).not.toContain('mceNonEditable');
+	});
+});
+
+describe('a full lock is opaque for the engine', () => {
+	// Markup HugeRTE would otherwise destroy: a custom element, a template with
+	// directive attributes, mustaches. `valid_elements` / `custom_elements` do
+	// not save it (measured on HugeRTE 1.0.15), so the block never reaches the
+	// parser nor the serializer.
+	const source = '<p>avant</p><div data-sylock="" id="app"><h1 v-cloak>{{ msg }}</h1>'
+		+ '<my-widget shadow="open"><span slot="label">Compteur</span>'
+		+ '<template v-if="n"><b>{{ n }}</b></template></my-widget>'
+		+ '<button class="btn btn-primary" v-on:click="count++">Count is: {{ count }}</button></div>'
+		+ '<p>apres</p>';
+
+	it('round-trips a web component subtree from a parsed source', async () => {
+		await boot({}, '<p>page</p>');
+		editor.setContent(source);
+
+		const html = serialize();
+
+		['<my-widget', '<template', '{{ n }}', 'shadow=', 'slot="label"', 'v-cloak', 'v-on:click='].forEach((fragment) => {
+			expect(html).toContain(fragment);
+		});
+		expect(html).not.toContain('data-sy-lock');
+	});
+
+	it('round-trips the initial DOM of an inline editor', async () => {
+		await boot({}, source);
+
+		const html = serialize();
+
+		expect(html).toContain('<my-widget');
+		expect(html).toContain('<template');
+		expect(html).toContain('{{ count }}');
+		expect(html).not.toContain('data-sy-lock');
+	});
+
+	it('keeps the captured markup whatever happens inside', async () => {
+		await boot({}, source);
+		const lock = editor.getBody().querySelector('[data-sylock]');
+		lock.innerHTML = '<p>casse</p>';
+
+		const html = serialize();
+
+		expect(html).toContain('<my-widget');
+		expect(html).not.toContain('casse');
+	});
+
+	it('restores the block in the DOM after a round trip', async () => {
+		await boot({}, source);
+		serialize();
+
+		expect(editor.getBody().querySelector('[data-sy-lock-raw]')).toBeNull();
+		const lock = editor.getBody().querySelector('[data-sylock]');
+		expect(lock).not.toBeNull();
+		expect(lock.querySelector('my-widget')).not.toBeNull();
+		expect(lock.getAttribute('contenteditable')).toBe('false');
 	});
 });
 

@@ -153,6 +153,142 @@
 	}
 
 	/* ---------------------------------------------------------------------
+	 * A full lock is opaque: the engine never parses nor serializes its markup
+	 * ------------------------------------------------------------------ */
+
+	/**
+	 * A locked block is an atom for the engine.
+	 *
+	 * Without this, `verify_html` and the schema rewrite the subtree: a custom
+	 * element is unwrapped (children kept, attributes and tag lost), the content
+	 * of a `<template>` disappears, `v-*` attributes and `{{ placeholders }}` are
+	 * dropped. No combination of `valid_elements`, `extended_valid_elements` and
+	 * `custom_elements` preserves them (measured on HugeRTE 1.0.15).
+	 *
+	 * Flow: `BeforeSetContent` swaps each locked block for an inert carrier
+	 * `div[data-sy-lock-raw=L<n>]`, `SetContent` rebuilds the real node from the
+	 * captured markup, `BeforeGetContent` puts the carrier back so the
+	 * serializer never walks the block, `GetContent` writes the markup in place
+	 * of the carrier.
+	 */
+	var RAW_CARRIER = 'data-sy-lock-raw';
+	var RAW_TOKEN = 'data-sy-lock-token';
+
+	/** Captured markup, keyed by token, per editor. */
+	function rawStore(editor) {
+		if (!editor.__syLockRaw) editor.__syLockRaw = {};
+		return editor.__syLockRaw;
+	}
+
+	function nextToken(editor) {
+		editor.__syLockSeq = (editor.__syLockSeq || 0) + 1;
+		return 'L' + editor.__syLockSeq;
+	}
+
+	/** The editor document, or the page one before `init`. */
+	function scratch(editor) {
+		return (editor.getDoc && editor.getDoc()) || document;
+	}
+
+	/** A throwaway host holding one HTML string. */
+	function parseHtml(editor, html) {
+		var host = scratch(editor).createElement('div');
+		host.innerHTML = html;
+		return host;
+	}
+
+	/** Outermost full locks of a root, in document order. */
+	function outermostLocks(root) {
+		var locks = Array.prototype.slice.call(root.querySelectorAll(FULL_LOCK));
+		return locks.filter(function (node) {
+			return !locks.some(function (other) {
+				return other !== node && other.contains(node);
+			});
+		});
+	}
+
+	/** The author markup of a node, without the editing artefacts. */
+	function captureRaw(node) {
+		var clone = node.cloneNode(true);
+		var all = [clone].concat(Array.prototype.slice.call(clone.querySelectorAll('*')));
+		all.forEach(function (element) {
+			Array.prototype.slice.call(element.attributes).forEach(function (attribute) {
+				if (attribute.name.indexOf('data-mce-') === 0) element.removeAttribute(attribute.name);
+			});
+		});
+		clone.removeAttribute('contenteditable');
+		clone.removeAttribute(RAW_TOKEN);
+		clone.classList.remove('mceNonEditable');
+		dropEmptyClass(clone);
+		return clone.outerHTML;
+	}
+
+	/** `BeforeSetContent`: keep the locked blocks away from the parser. */
+	function swapLocksForCarriers(editor, html) {
+		var host = parseHtml(editor, html);
+		var store = rawStore(editor);
+		outermostLocks(host).forEach(function (node) {
+			var token = nextToken(editor);
+			store[token] = node.outerHTML;
+			var carrier = host.ownerDocument.createElement('div');
+			carrier.setAttribute(RAW_CARRIER, token);
+			node.parentNode.replaceChild(carrier, node);
+		});
+		return host.innerHTML;
+	}
+
+	/** `SetContent`: rebuild the captured markup in place of the carriers. */
+	function restoreLocks(editor, root) {
+		var store = rawStore(editor);
+		Array.prototype.forEach.call(root.querySelectorAll('[' + RAW_CARRIER + ']'), function (carrier) {
+			var token = carrier.getAttribute(RAW_CARRIER);
+			var raw = store[token];
+			var node = typeof raw === 'string' ? parseHtml(editor, raw).firstElementChild : null;
+			if (!node) {
+				carrier.parentNode.removeChild(carrier);
+				return;
+			}
+			node.setAttribute(RAW_TOKEN, token);
+			lockNonEditable(node);
+			carrier.parentNode.replaceChild(node, carrier);
+		});
+		// Content the engine never received through `BeforeSetContent` (the
+		// initial DOM of an inline editor) is captured on first sight.
+		outermostLocks(root).forEach(function (node) {
+			if (node.hasAttribute(RAW_TOKEN)) return;
+			var token = nextToken(editor);
+			store[token] = captureRaw(node);
+			node.setAttribute(RAW_TOKEN, token);
+		});
+	}
+
+	/** `BeforeGetContent`: take the locked blocks out of the serialized DOM. */
+	function detachLocks(editor, root) {
+		var detached = [];
+		Array.prototype.forEach.call(root.querySelectorAll('[' + RAW_TOKEN + ']'), function (node) {
+			var carrier = scratch(editor).createElement('div');
+			carrier.setAttribute(RAW_CARRIER, node.getAttribute(RAW_TOKEN));
+			node.parentNode.replaceChild(carrier, node);
+			detached.push({carrier: carrier, node: node});
+		});
+		return detached;
+	}
+
+	function reattachLocks(detached) {
+		(detached || []).forEach(function (entry) {
+			if (entry.carrier.parentNode) entry.carrier.parentNode.replaceChild(entry.node, entry.carrier);
+		});
+	}
+
+	/** `GetContent`: the captured markup replaces its carrier. */
+	function expandLocks(editor, html) {
+		var store = rawStore(editor);
+		return html.replace(/<div[^>]*data-sy-lock-raw="(L\d+)"[^>]*>[\s\S]*?<\/div>/g, function (match, token) {
+			return typeof store[token] === 'string' ? store[token] : '';
+		});
+	}
+
+	/* ---------------------------------------------------------------------
 	 * Components: rendered HTML on screen, `{SLOT}` in the saved source
 	 * ------------------------------------------------------------------ */
 
@@ -161,6 +297,8 @@
 		var slots = sy.slots || {};
 
 		Array.prototype.forEach.call(root.querySelectorAll('[data-sycomponent]'), function (node) {
+			// A locked block is opaque: its markup is saved verbatim.
+			if (node.closest(FULL_LOCK)) return;
 			var key = componentKey(node);
 			var slot = (node.textContent || '').trim();
 			if (slot.charAt(0) !== '{') slot = slots[key] || '{SYCOMPONENT}';
@@ -2503,6 +2641,8 @@
 		function mask() {
 			var body = editor.getBody();
 			if (!body) return;
+			// Locked blocks first: they are opaque, nothing else may rewrite them.
+			restoreLocks(editor, body);
 			if (sy.components && sy.components.enabled !== false) maskComponents(editor, body, sy);
 			maskTranslations(editor, body, sy);
 			lockTranslations(body);
@@ -2510,7 +2650,17 @@
 			lockHtmlBlocks(body);
 		}
 
+		// A locked block never reaches the parser nor the serializer.
+		editor.on('BeforeSetContent', function (event) {
+			if (!event || typeof event.content !== 'string') return;
+			event.content = swapLocksForCarriers(editor, event.content);
+		});
+
 		editor.on('SetContent', mask);
+
+		editor.on('BeforeGetContent', function () {
+			editor.__syDetachedLocks = detachLocks(editor, editor.getBody());
+		});
 		// Reused by the snippet insertion: a template can bring a component or
 		// a `data-sylock` block.
 		editor.__syMask = mask;
@@ -2534,6 +2684,10 @@
 		});
 
 		editor.on('GetContent', function (event) {
+			var detached = editor.__syDetachedLocks;
+			editor.__syDetachedLocks = null;
+		
+			reattachLocks(detached);
 			if (!event || typeof event.content !== 'string') return;
 			var root = holder(editor, event.content);
 
@@ -2547,7 +2701,7 @@
 				node.removeAttribute('data-sycomponent-slot');
 			});
 
-			event.content = root.innerHTML;
+			event.content = expandLocks(editor, root.innerHTML);
 		});
 
 		registerDiv(editor);

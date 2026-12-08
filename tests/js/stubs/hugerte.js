@@ -156,7 +156,11 @@ export function installHugerte(options = {}) {
 			},
 
 			setContent(html) {
-				if (element) element.innerHTML = html;
+				// HugeRTE parses through `BeforeSetContent`, which may rewrite the
+				// source (`syplugins` protects the locked blocks there).
+				const event = {content: html};
+				this.fire('BeforeSetContent', event);
+				if (element) element.innerHTML = event.content;
 				this.fire('SetContent');
 			},
 
