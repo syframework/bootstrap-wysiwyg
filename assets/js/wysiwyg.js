@@ -84,6 +84,9 @@
 		insertLine: false,
 		toolbarMode: null,
 		alignClasses: [],
+		// Spacing utilities for the `syspacing` dialog: `{scales, groups}`,
+		// null when the consumer does not want that dialog.
+		spacing: null,
 		components: {
 			enabled: false,
 			allowlist: [],
@@ -1098,6 +1101,7 @@
 					slots: clone(context.componentSlots),
 					rendered: clone(context.renderedComponents),
 					translations: clone(options.translations),
+					spacing: options.spacing === null || options.spacing === undefined ? null : clone(options.spacing),
 					translateUrl: options.translateUrl,
 					translateLang: options.translateLang,
 					labels: clone(options.translateLabels)

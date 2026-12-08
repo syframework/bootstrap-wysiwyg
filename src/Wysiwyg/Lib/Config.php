@@ -121,6 +121,9 @@ class Config {
 			// left, center, right, justify: Bootstrap classes instead of the
 			// inline `style` that `HtmlSanitizer` drops on save.
 			'alignClasses'    => self::alignClasses($raw),
+			// Spacing utilities offered by the `syspacing` dialog
+			// (`{scales, groups}`, null when the consumer does not want it).
+			'spacing'         => self::spacing($raw),
 			// HugeRTE toolbar overflow: `sliding` (default, a `…` button whose
 			// drawer floats over the content), `wrap` (rows that grow the bar
 			// in flow), `scrolling` or `floating`.
@@ -201,6 +204,70 @@ class Config {
 			if (trim($class) === '') throw new InvalidArgumentException('align-classes must not contain an empty class');
 		}
 		return $classes;
+	}
+
+	/**
+	 * `spacing`: the utilities the `syspacing` dialog offers.
+	 *
+	 * Shape: `['scales' => ['0', ..., '5'], 'groups' => [['title' => 'Marge
+	 * au-dessus', 'prefix' => 'mt'], ['title' => 'Centrer', 'class' =>
+	 * 'mx-auto'], ...]]`. A group carries either a `prefix` (the value is a
+	 * scale: `mt-3`) or a fixed `class`. The dialog rewrites every class it
+	 * manages at once, so a listed prefix is also a promise: an unlisted
+	 * `mb-*` would be appended, never replaced. `null` (absent) means "no
+	 * dialog".
+	 *
+	 * @param array $raw
+	 * @return array{scales: string[], groups: array<int, array{title: string, prefix?: string, class?: string}>}|null
+	 */
+	private static function spacing(array $raw) {
+		$value = $raw['spacing'] ?? null;
+		if ($value === null || $value === false || $value === []) return null;
+		if (!is_array($value)) {
+			throw new InvalidArgumentException('spacing must be an array of {scales, groups}');
+		}
+
+		$scales = $value['scales'] ?? ['0', '1', '2', '3', '4', '5'];
+		if (!is_array($scales) || $scales === []) {
+			throw new InvalidArgumentException('spacing: "scales" must be a non empty list');
+		}
+		$cleanScales = [];
+		foreach ($scales as $scale) {
+			if (!is_string($scale) && !is_int($scale)) {
+				throw new InvalidArgumentException('spacing: every scale must be a string');
+			}
+			$scale = trim((string) $scale);
+			if ($scale === '') throw new InvalidArgumentException('spacing: "scales" must not contain an empty value');
+			$cleanScales[] = $scale;
+		}
+
+		$groups = $value['groups'] ?? [];
+		if (!is_array($groups) || $groups === [] || array_is_list($groups) === false) {
+			throw new InvalidArgumentException('spacing: "groups" must be a non empty list of {title, prefix} or {title, class}');
+		}
+		$cleanGroups = [];
+		foreach ($groups as $group) {
+			if (!is_array($group) || !isset($group['title']) || !is_string($group['title']) || trim($group['title']) === '') {
+				throw new InvalidArgumentException('spacing: every group needs a non empty "title"');
+			}
+			$title = trim($group['title']);
+			$prefix = isset($group['prefix']) ? trim((string) $group['prefix']) : '';
+			$class = isset($group['class']) ? trim((string) $group['class']) : '';
+			if (($prefix === '') === ($class === '')) {
+				throw new InvalidArgumentException('spacing: "' . $title . '" needs either a "prefix" or a "class", not both and not none');
+			}
+			if ($prefix !== '' && preg_match('/^[a-z]+$/', $prefix) !== 1) {
+				throw new InvalidArgumentException('spacing: "prefix" must be a lowercase class prefix, got "' . $prefix . '"');
+			}
+			if ($class !== '' && preg_match('/^[A-Za-z0-9_-]+(\s+[A-Za-z0-9_-]+)*$/', $class) !== 1) {
+				throw new InvalidArgumentException('spacing: "class" must be a list of classes, got "' . $class . '"');
+			}
+			$cleanGroups[] = $prefix !== ''
+				? ['title' => $title, 'prefix' => $prefix]
+				: ['title' => $title, 'class' => $class];
+		}
+
+		return ['scales' => $cleanScales, 'groups' => $cleanGroups];
 	}
 
 	/**

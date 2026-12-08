@@ -540,6 +540,18 @@
 				}}
 			];
 		}
+
+		// An image has no other dialog entry point here: spacing is the one
+		// change the toolbar button cannot target unambiguously (the caret
+		// may sit in the paragraph, not on the picture).
+		var image = node ? (node.nodeName === 'IMG' ? node : editor.dom.getParent(node, 'img', editor.getBody())) : null;
+		if (image && spacingOption(editor)) {
+			return [
+				{label: 'Espacement de l\'image…', icon: 'resize', run: function () {
+					openSpacingDialog(editor, image);
+				}}
+			];
+		}
 		return null;
 	}
 
@@ -2245,6 +2257,220 @@
 	}
 
 	/* ---------------------------------------------------------------------
+	 * Spacing (margins and paddings)
+	 *
+	 * `style_formats` is read by the theme, but HugeRTE 1.0.15 has no
+	 * `styles` plugin (its URL answers 404) and therefore no toolbar entry:
+	 * the Formats menu only exists through the menubar, which every consumer
+	 * here disables. The dialog is ours, and it works on an image too.
+	 *
+	 * One property (margin above, padding below, centring...) and one scale
+	 * per pass. Every class the option manages is rewritten at once, inside
+	 * one undo level, so `mb-2` never stacks with `mb-4`.
+	 * ------------------------------------------------------------------ */
+
+	/** Bootstrap 5 spacing, used when `sy.spacing` is a bare `true`. */
+	var SPACING_DEFAULT = {
+		scales: ['0', '1', '2', '3', '4', '5'],
+		groups: [
+			{title: 'Marge au-dessus', prefix: 'mt'},
+			{title: 'Marge en dessous', prefix: 'mb'},
+			{title: 'Marge à gauche', prefix: 'ms'},
+			{title: 'Marge à droite', prefix: 'me'},
+			{title: 'Marge gauche/droite', prefix: 'mx'},
+			{title: 'Marge haut/bas', prefix: 'my'},
+			{title: 'Marge sur tous les côtés', prefix: 'm'},
+			{title: 'Padding sur tous les côtés', prefix: 'p'},
+			{title: 'Padding au-dessus', prefix: 'pt'},
+			{title: 'Padding en dessous', prefix: 'pb'},
+			{title: 'Padding gauche/droite', prefix: 'px'},
+			{title: 'Padding haut/bas', prefix: 'py'},
+			{title: 'Centrer horizontalement', 'class': 'mx-auto'},
+			{title: 'Pousser à droite', 'class': 'ms-auto'},
+			{title: 'Pousser à gauche', 'class': 'me-auto'}
+		]
+	};
+
+	var SPACING_SELECTOR = INSERT_SELECTOR + ',img';
+
+	/** `{scales, groups}` from `sy.spacing`, `null` when disabled. */
+	function spacingOption(editor) {
+		var value = settings(editor).spacing;
+		if (value === true) return SPACING_DEFAULT;
+		if (!value || typeof value !== 'object') return null;
+		var groups = Array.isArray(value.groups) ? value.groups : SPACING_DEFAULT.groups;
+		var scales = Array.isArray(value.scales) && value.scales.length > 0 ? value.scales : SPACING_DEFAULT.scales;
+		if (groups.length === 0) return null;
+		return {scales: scales, groups: groups};
+	}
+
+	/**
+	 * The element a spacing change applies to.
+	 *
+	 * An image wins over its paragraph (a margin on the wrapper moves the
+	 * text, not the picture), then the framed block, then the block around
+	 * the caret. `data-sylock` islands are skipped: their attributes are
+	 * snapshotted and restored on save, so a class added there would not
+	 * survive the round trip.
+	 */
+	function spacingTarget(editor) {
+		var body = editor.getBody();
+		if (!body) return null;
+		var node = editor.selection && typeof editor.selection.getNode === 'function' ? editor.selection.getNode() : null;
+		var image = node ? (node.nodeName === 'IMG' ? node : editor.dom.getParent(node, 'img', body)) : null;
+		if (image && body.contains(image) && !image.closest('[data-sylock]')) return image;
+
+		var api = editor.__syInsertLine;
+		var framed = api && typeof api.block === 'function' ? api.block() : null;
+		if (framed && framed !== body && body.contains(framed) && !framed.closest('[data-sylock]')) return framed;
+		if (!node) return null;
+		if (node.nodeType !== 1) node = node.parentNode;
+		if (!node || node.nodeType !== 1 || !body.contains(node) || node === body) return null;
+		var block = editor.dom.getParent(node, SPACING_SELECTOR, body);
+		if (!block || block === body || block.closest('[data-sylock]')) return null;
+		return block;
+	}
+
+	/** Every class the option owns: replaced, never appended. */
+	function spacingManaged(option) {
+		var managed = {};
+		option.groups.forEach(function (group) {
+			if (typeof group['class'] === 'string' && group['class'] !== '') {
+				group['class'].split(/\s+/).forEach(function (name) { if (name) managed[name] = true; });
+				return;
+			}
+			if (typeof group.prefix !== 'string' || group.prefix === '') return;
+			option.scales.forEach(function (scale) { managed[group.prefix + '-' + scale] = true; });
+		});
+		return managed;
+	}
+
+	function classesOf(element) {
+		var value = element && element.getAttribute ? element.getAttribute('class') : '';
+		return String(value || '').split(/\s+/).filter(Boolean);
+	}
+
+	/** Current `{group, scale}` of `element`, from the classes it carries. */
+	function spacingCurrent(element, option) {
+		var classes = classesOf(element);
+		var found = {group: '', scale: ''};
+		option.groups.forEach(function (group, index) {
+			if (found.group !== '') return;
+			if (typeof group['class'] === 'string' && group['class'] !== '') {
+				var wanted = group['class'].split(/\s+/).filter(Boolean);
+				var has = wanted.every(function (name) { return classes.indexOf(name) >= 0; });
+				if (has) found = {group: String(index), scale: ''};
+				return;
+			}
+			if (typeof group.prefix !== 'string' || group.prefix === '') return;
+			option.scales.forEach(function (scale) {
+				if (found.group !== '') return;
+				if (classes.indexOf(group.prefix + '-' + scale) >= 0) found = {group: String(index), scale: String(scale)};
+			});
+		});
+		return found;
+	}
+
+	/**
+	 * Rewrite the spacing classes of `element`.
+	 *
+	 * `group` is an index in `option.groups` (the empty string means "no
+	 * spacing at all"), `scale` one entry of `option.scales` — ignored by a
+	 * group that carries a fixed class.
+	 */
+	function applySpacing(editor, element, option, group, scale) {
+		if (!element || !element.getAttribute) return;
+		var managed = spacingManaged(option);
+		var index = parseInt(group, 10);
+		var chosen = isNaN(index) ? null : option.groups[index];
+		var classes = classesOf(element).filter(function (name) { return !managed[name]; });
+
+		if (chosen) {
+			if (typeof chosen['class'] === 'string' && chosen['class'] !== '') {
+				chosen['class'].split(/\s+/).filter(Boolean).forEach(function (name) { classes.push(name); });
+			} else if (typeof chosen.prefix === 'string' && chosen.prefix !== '' && String(scale) !== '') {
+				classes.push(chosen.prefix + '-' + scale);
+			}
+		}
+
+		var run = function () {
+			if (classes.length === 0) element.removeAttribute('class');
+			else element.setAttribute('class', classes.join(' '));
+		};
+		if (editor.undoManager && typeof editor.undoManager.transact === 'function') editor.undoManager.transact(run);
+		else run();
+		emit(editor, 'change');
+	}
+
+	function spacingNotice(editor, text) {
+		if (!editor.notificationManager || typeof editor.notificationManager.open !== 'function') return;
+		editor.notificationManager.open({text: text, type: 'info', timeout: 2500});
+	}
+
+	function openSpacingDialog(editor, element) {
+		var option = spacingOption(editor);
+		if (!option) return;
+		if (!element) {
+			spacingNotice(editor, 'Sélectionnez un bloc ou une image.');
+			return;
+		}
+
+		var current = spacingCurrent(element, option);
+		var groupItems = [{text: 'Aucun espacement', value: ''}];
+		option.groups.forEach(function (group, index) {
+			groupItems.push({text: group.title, value: String(index)});
+		});
+		var scaleItems = [{text: 'Aucun', value: ''}];
+		option.scales.forEach(function (scale) {
+			scaleItems.push({text: String(scale), value: String(scale)});
+		});
+
+		editor.windowManager.open({
+			title: 'Espacement',
+			size: 'normal',
+			body: {
+				type: 'panel',
+				items: [
+					{type: 'listbox', name: 'group', label: 'Espacement', items: groupItems},
+					{type: 'listbox', name: 'scale', label: 'Valeur', items: scaleItems},
+					{
+						type: 'htmlpanel',
+						html: '<p>Marges et paddings Bootstrap : la valeur est ignorée par les entrées '
+							+ '« Centrer » et « Pousser », qui posent une classe fixe. '
+							+ 'Les classes d\'espacement déjà posées sont remplacées.</p>'
+					}
+				]
+			},
+			buttons: [
+				{type: 'cancel', name: 'cancel', text: 'Annuler'},
+				{type: 'submit', name: 'save', text: 'Appliquer', primary: true}
+			],
+			initialData: current,
+			onSubmit: function (api) {
+				var data = api.getData();
+				applySpacing(editor, element, option, data.group, data.scale);
+				api.close();
+			}
+		});
+	}
+
+	function registerSpacing(editor, sy) {
+		if (!spacingOption(editor)) return;
+		var registry = editor.ui && editor.ui.registry;
+		if (!registry || typeof registry.addButton !== 'function') return;
+
+		var button = {
+			tooltip: 'Espacement',
+			onAction: function () {
+				openSpacingDialog(editor, spacingTarget(editor));
+			}
+		};
+		if (typeof registry.addIcon === 'function') button.icon = 'resize';
+		else button.text = 'Espacement';
+		registry.addButton('syspacing', button);
+	}
+
+	/* ---------------------------------------------------------------------
 	 * Plugin
 	 * ------------------------------------------------------------------ */
 
@@ -2302,6 +2528,7 @@
 		});
 
 		registerDiv(editor);
+		registerSpacing(editor, sy);
 		registerComponents(editor, sy);
 		registerTranslation(editor, sy);
 		registerTemplates(editor);

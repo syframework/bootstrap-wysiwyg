@@ -1200,3 +1200,114 @@ describe('insert line (selection frame)', () => {
 		expect(nodes[1].textContent).toBe('rendu');
 	});
 });
+
+/**
+ * Spacing dialog (`syspacing`).
+ *
+ * HugeRTE 1.0.15 has no `style_formats`, so the class is written by the
+ * plugin: the dialog rewrites every class the option owns, and nothing else.
+ */
+describe('spacing', () => {
+	const option = {
+		scales: ['0', '1', '2'],
+		groups: [
+			{title: 'Marge en dessous', prefix: 'mb'},
+			{title: 'Centrer horizontalement', 'class': 'mx-auto'},
+		],
+	};
+
+	/** Submit the spacing dialog opened by the toolbar button. */
+	function submit(data) {
+		const spec = editor.dialogs[editor.dialogs.length - 1];
+		spec.onSubmit({getData: () => data, close: vi.fn()});
+		return spec;
+	}
+
+	it('registers no button when the consumer does not enable the option', async () => {
+		await boot({}, '<p>page</p>');
+
+		expect(editor.buttons.syspacing).toBeUndefined();
+	});
+
+	it('registers the toolbar button and its icon', async () => {
+		await boot({spacing: option}, '<p>page</p>');
+
+		expect(editor.buttons.syspacing).toBeDefined();
+		expect(editor.buttons.syspacing.icon).toBe('resize');
+		expect(editor.buttons.syspacing.tooltip).toBe('Espacement');
+	});
+
+	it('replaces the spacing class instead of stacking a second one', async () => {
+		await boot({spacing: option}, '<p class="lead mb-1">page</p>');
+		const paragraph = editor.getBody().querySelector('p');
+		editor.selection.node = paragraph;
+
+		editor.buttons.syspacing.onAction();
+		const spec = submit({group: '0', scale: '2'});
+
+		expect(spec.title).toBe('Espacement');
+		// The dialog opens on the current value: `mb-1`.
+		expect(spec.initialData).toEqual({group: '0', scale: '1'});
+		expect(paragraph.getAttribute('class')).toBe('lead mb-2');
+	});
+
+	it('removes every managed class for "Aucun espacement"', async () => {
+		await boot({spacing: option}, '<p class="lead mb-1 mx-auto">page</p>');
+		const paragraph = editor.getBody().querySelector('p');
+		editor.selection.node = paragraph;
+
+		editor.buttons.syspacing.onAction();
+		submit({group: '', scale: ''});
+
+		expect(paragraph.getAttribute('class')).toBe('lead');
+	});
+
+	it('applies a fixed class and ignores the scale', async () => {
+		await boot({spacing: option}, '<p class="mb-1">page</p>');
+		const paragraph = editor.getBody().querySelector('p');
+		editor.selection.node = paragraph;
+
+		editor.buttons.syspacing.onAction();
+		// A fixed entry: `mx-auto` has no scale.
+		submit({group: '1', scale: '2'});
+
+		expect(paragraph.getAttribute('class')).toBe('mx-auto');
+	});
+
+	it('targets the image, not the paragraph around it', async () => {
+		await boot({spacing: option}, '<p><img src="/x.png" class="img-fluid"><br></p>');
+		const image = editor.getBody().querySelector('img');
+		editor.selection.node = image;
+
+		editor.buttons.syspacing.onAction();
+		submit({group: '0', scale: '1'});
+
+		expect(image.getAttribute('class')).toBe('img-fluid mb-1');
+		expect(editor.getBody().querySelector('p').getAttribute('class')).toBeNull();
+	});
+
+	it('notifies instead of opening a dialog without a target', async () => {
+		await boot({spacing: option}, '<p>page</p>');
+		editor.selection.node = editor.getBody();
+
+		editor.buttons.syspacing.onAction();
+
+		expect(editor.dialogs).toHaveLength(0);
+		expect(editor.notifications[0].text).toBe('Sélectionnez un bloc ou une image.');
+	});
+
+	it('offers the spacing dialog in the context menu of an image', async () => {
+		await boot({spacing: option}, '<p><img src="/x.png"><br></p>');
+		const image = editor.getBody().querySelector('img');
+
+		image.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 20, clientY: 30}));
+
+		const buttons = Array.from(document.querySelectorAll('.sy-wysiwyg-menu button'));
+		expect(buttons.map((button) => button.textContent)).toEqual(['Espacement de l\'image…']);
+
+		buttons[0].click();
+		submit({group: '0', scale: '2'});
+
+		expect(image.getAttribute('class')).toBe('mb-2');
+	});
+});

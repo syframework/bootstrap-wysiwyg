@@ -113,6 +113,64 @@ class ConfigTest extends TestCase {
 		Config::resolve($this->options(['image-classes' => [['class' => 'rounded']]]));
 	}
 
+	/** `spacing`: the utilities the `syspacing` dialog offers. */
+	public function testSpacingOption() {
+		$this->assertNull(Config::resolve($this->options([]))->toArray()['spacing']);
+
+		$config = Config::resolve($this->options([
+			'spacing' => [
+				'scales' => ['0', '1', '2'],
+				'groups' => [
+					['title' => 'Marge en dessous', 'prefix' => 'mb'],
+					['title' => 'Centrer horizontalement', 'class' => 'mx-auto'],
+					['title' => 'Padding', 'prefix' => 'p', 'auto' => true],
+				],
+			],
+		]))->toArray();
+
+		$this->assertSame([
+			'scales' => ['0', '1', '2'],
+			'groups' => [
+				['title' => 'Marge en dessous', 'prefix' => 'mb'],
+				['title' => 'Centrer horizontalement', 'class' => 'mx-auto'],
+				['title' => 'Padding', 'prefix' => 'p'],
+			],
+		], $config['spacing']);
+	}
+
+	/** The scales default to the Bootstrap 5 range when only groups are given. */
+	public function testSpacingDefaultsToTheBootstrapScale() {
+		$config = Config::resolve($this->options([
+			'spacing' => ['groups' => [['title' => 'Marge', 'prefix' => 'm']]],
+		]))->toArray();
+
+		$this->assertSame(['0', '1', '2', '3', '4', '5'], $config['spacing']['scales']);
+	}
+
+	public function testSpacingRequiresAPrefixOrAClass() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('spacing');
+		Config::resolve($this->options([
+			'spacing' => ['groups' => [['title' => 'Marge']]],
+		]));
+	}
+
+	public function testSpacingRejectsBothPrefixAndClass() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('spacing');
+		Config::resolve($this->options([
+			'spacing' => ['groups' => [['title' => 'Marge', 'prefix' => 'mb', 'class' => 'mx-auto']]],
+		]));
+	}
+
+	public function testSpacingRejectsAnUppercasePrefix() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('spacing');
+		Config::resolve($this->options([
+			'spacing' => ['groups' => [['title' => 'Marge', 'prefix' => 'MB']]],
+		]));
+	}
+
 	/** `toolbar-mode`: HugeRTE `toolbar_mode`, null when the consumer is silent. */
 	public function testToolbarModeOption() {
 		$this->assertNull(Config::resolve($this->options([]))->toArray()['toolbarMode']);
