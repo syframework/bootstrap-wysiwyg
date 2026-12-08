@@ -113,6 +113,61 @@ class ConfigTest extends TestCase {
 		Config::resolve($this->options(['image-classes' => [['class' => 'rounded']]]));
 	}
 
+	/**
+	 * `language`: the French pack ships with the package.
+	 *
+	 * The CDN build publishes no `langs/` directory, so `language: 'fr'`
+	 * used to request a 404 and leave the UI in English.
+	 */
+	public function testLanguageUrlPointsAtTheShippedPack() {
+		$config = Config::resolve($this->options([
+			'config' => ['language' => 'fr'],
+			'assets' => [
+				'engine'    => '/assets/js/wysiwyg.js',
+				'editor-js' => '/hugerte.min.js',
+				'plugins'   => '/assets/js/plugins',
+			],
+		]))->toArray();
+
+		$this->assertMatchesRegularExpression(
+			'#^/assets/js/plugins/hugerte/langs/fr\.js(\?v=[^/]*)?$#',
+			$config['config']['language_url']
+		);
+	}
+
+	public function testLanguageUrlNormalizesARegionalCode() {
+		$config = Config::resolve($this->options([
+			'config' => ['language' => 'fr_FR'],
+			'assets' => ['engine' => '/e.js', 'editor-js' => '/h.js', 'plugins' => '/assets/js/plugins/'],
+		]))->toArray();
+
+		$this->assertStringStartsWith('/assets/js/plugins/hugerte/langs/fr.js', $config['config']['language_url']);
+	}
+
+	public function testLanguageUrlIsLeftAloneForEnglishOrUnshippedLanguages() {
+		$english = Config::resolve($this->options([
+			'config' => ['language' => 'en'],
+			'assets' => ['engine' => '/e.js', 'editor-js' => '/h.js', 'plugins' => '/assets/js/plugins'],
+		]))->toArray();
+		$this->assertArrayNotHasKey('language_url', $english['config']);
+
+		// No pack shipped: no URL pointing at a 404.
+		$german = Config::resolve($this->options([
+			'config' => ['language' => 'de'],
+			'assets' => ['engine' => '/e.js', 'editor-js' => '/h.js', 'plugins' => '/assets/js/plugins'],
+		]))->toArray();
+		$this->assertArrayNotHasKey('language_url', $german['config']);
+	}
+
+	public function testLanguageUrlNeverOverridesTheConsumer() {
+		$config = Config::resolve($this->options([
+			'config' => ['language' => 'fr', 'language_url' => '/perso/fr.js'],
+			'assets' => ['engine' => '/e.js', 'editor-js' => '/h.js', 'plugins' => '/assets/js/plugins'],
+		]))->toArray();
+
+		$this->assertSame('/perso/fr.js', $config['config']['language_url']);
+	}
+
 	/** `link-classes`: classes offered in the link dialog. */
 	public function testLinkClassesOption() {
 		$this->assertSame([], Config::resolve($this->options([]))->toArray()['linkClasses']);

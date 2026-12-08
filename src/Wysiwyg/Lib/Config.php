@@ -62,6 +62,7 @@ class Config {
 		$components = self::components($raw);
 		$templates = self::nullableString($raw, 'templates');
 		$templatesFiles = self::templatesFiles($raw, $assets);
+		$config = self::editorConfig($raw, $assets);
 
 		if (($templates !== null or $templatesFiles !== []) and $assets['ckeditorRoot'] === '') {
 			throw new InvalidArgumentException('assets.ckeditor-root is required when templates or templates-files are set');
@@ -96,7 +97,7 @@ class Config {
 			'upload' => self::upload($raw),
 
 			// CKEditor
-			'config'               => self::jsonSafe($raw['config'] ?? [], 'config'),
+			'config'               => $config,
 			'allowedContent'       => self::allowedContent($raw),
 			'preserveEmpty'        => self::stringList($raw, 'preserve-empty', ['span', 'i']),
 			'normalizeEmptyBlocks' => self::bool($raw, 'normalize-empty-blocks', true),
@@ -144,6 +145,39 @@ class Config {
 			'autosave'        => self::autosave($raw),
 			'assets'          => $assets,
 		]);
+	}
+
+	/**
+	 * The consumer `config`, plus the UI language file when we ship it.
+	 *
+	 * `language: 'fr'` makes HugeRTE load `<base_url>/langs/fr.js`, which the
+	 * CDN build does not publish (404, and the UI silently stays English).
+	 * The package ships the French pack next to the `sy*` plugin instead, so
+	 * the URL is the plugin directory's sibling. A `language_url` set by the
+	 * consumer always wins, and a language we do not ship is left alone
+	 * rather than pointing at a 404.
+	 *
+	 * @param array $raw
+	 * @param array $assets
+	 * @return array
+	 */
+	private static function editorConfig(array $raw, array $assets) {
+		$config = self::jsonSafe($raw['config'] ?? [], 'config');
+		if (isset($config['language_url'])) return $config;
+		$language = isset($config['language']) ? strtolower((string) $config['language']) : '';
+		// `fr_FR`, `fr-FR` and `fr` all name the same shipped file.
+		$code = preg_split('/[_-]/', $language)[0] ?? '';
+		if ($code === '' || $code === 'en') return $config;
+		if ($assets['plugins'] === '') return $config;
+		// src/Wysiwyg/Lib -> package root.
+		$file = dirname(__DIR__, 3) . '/assets/js/plugins/hugerte/langs/' . $code . '.js';
+		if (!is_file($file)) return $config;
+
+		$url = rtrim($assets['plugins'], '/') . '/hugerte/langs/' . rawurlencode($code) . '.js';
+		$version = EditorAssets::version();
+		if ($version !== '') $url .= '?v=' . rawurlencode($version);
+		$config['language_url'] = $url;
+		return $config;
 	}
 
 	/**
