@@ -11,12 +11,12 @@ if (!defined('UPLOAD_ROOT')) {
 }
 
 /**
- * Minimal harness exposing the protected resolvers of the CkFile trait
+ * Minimal harness exposing the protected resolvers of the FileManager trait
  * without booting a full Component.
  */
-class CkFileHarness {
+class FileManagerHarness {
 
-	use \Sy\Bootstrap\Application\Editor\CkFile;
+	use \Sy\Bootstrap\Application\Editor\FileManager;
 
 	public $action = 'Article';
 
@@ -80,7 +80,7 @@ class CkFileHarness {
 
 }
 
-class CkFileTest extends TestCase {
+class FileManagerTest extends TestCase {
 
 	private $root;
 
@@ -110,7 +110,7 @@ class CkFileTest extends TestCase {
 	}
 
 	private function harness(array $query = [], array $posted = []) {
-		$h = new CkFileHarness();
+		$h = new FileManagerHarness();
 		$h->setQuery($query);
 		$h->setPost($posted);
 		return $h;
@@ -140,13 +140,13 @@ class CkFileTest extends TestCase {
 	}
 
 	public function testItemValidation() {
-		$this->assertTrue(CkFileHarness::isValidItem('place'));
-		$this->assertTrue(CkFileHarness::isValidItem('article-2'));
-		$this->assertFalse(CkFileHarness::isValidItem('Place'));
-		$this->assertFalse(CkFileHarness::isValidItem('-place'));
-		$this->assertFalse(CkFileHarness::isValidItem('place/../'));
-		$this->assertFalse(CkFileHarness::isValidItem(''));
-		$this->assertFalse(CkFileHarness::isValidItem(null));
+		$this->assertTrue(FileManagerHarness::isValidItem('place'));
+		$this->assertTrue(FileManagerHarness::isValidItem('article-2'));
+		$this->assertFalse(FileManagerHarness::isValidItem('Place'));
+		$this->assertFalse(FileManagerHarness::isValidItem('-place'));
+		$this->assertFalse(FileManagerHarness::isValidItem('place/../'));
+		$this->assertFalse(FileManagerHarness::isValidItem(''));
+		$this->assertFalse(FileManagerHarness::isValidItem(null));
 	}
 
 	public function testTypeValidation() {
@@ -189,7 +189,7 @@ class CkFileTest extends TestCase {
 	}
 
 	public function testDeleteFileRequiresCsrfToken() {
-		$dir = CkFileHarness::resolveUploadDirectory('article', 'image', '1');
+		$dir = FileManagerHarness::resolveUploadDirectory('article', 'image', '1');
 		$this->assertNotNull($dir);
 		if (!is_dir($dir)) mkdir($dir, 0777, true);
 		$file = $dir . '/delete-me.png';
@@ -213,34 +213,34 @@ class CkFileTest extends TestCase {
 	}
 
 	public function testAllowedExtensions() {
-		$images = CkFileHarness::allowedExtensions('image');
+		$images = FileManagerHarness::allowedExtensions('image');
 		$this->assertContains('jpg', $images);
 		$this->assertContains('png', $images);
 		$this->assertContains('webp', $images);
 		$this->assertNotContains('svg', $images);
 		$this->assertNotContains('php', $images);
 
-		$files = CkFileHarness::allowedExtensions('file');
+		$files = FileManagerHarness::allowedExtensions('file');
 		$this->assertContains('pdf', $files);
 		$this->assertNotContains('svg', $files);
 		$this->assertNotContains('php', $files);
 
-		$this->assertEquals([], CkFileHarness::allowedExtensions('unknown'));
+		$this->assertEquals([], FileManagerHarness::allowedExtensions('unknown'));
 	}
 
 	public function testBuildFileName() {
-		$this->assertEquals('photo-ete.jpg', CkFileHarness::buildFileName('image', 'Photo Été.JPG'));
-		$this->assertEquals('report.pdf', CkFileHarness::buildFileName('file', 'report.pdf'));
+		$this->assertEquals('photo-ete.jpg', FileManagerHarness::buildFileName('image', 'Photo Été.JPG'));
+		$this->assertEquals('report.pdf', FileManagerHarness::buildFileName('file', 'report.pdf'));
 
-		$this->assertNull(CkFileHarness::buildFileName('image', 'shell.php'));
-		$this->assertNull(CkFileHarness::buildFileName('image', 'vector.svg'));
-		$this->assertNull(CkFileHarness::buildFileName('file', 'noextension'));
-		$this->assertNull(CkFileHarness::buildFileName('file', ''));
-		$this->assertNull(CkFileHarness::buildFileName('unknown', 'file.pdf'));
+		$this->assertNull(FileManagerHarness::buildFileName('image', 'shell.php'));
+		$this->assertNull(FileManagerHarness::buildFileName('image', 'vector.svg'));
+		$this->assertNull(FileManagerHarness::buildFileName('file', 'noextension'));
+		$this->assertNull(FileManagerHarness::buildFileName('file', ''));
+		$this->assertNull(FileManagerHarness::buildFileName('unknown', 'file.pdf'));
 	}
 
 	public function testResolveUploadDirectory() {
-		$dir = CkFileHarness::resolveUploadDirectory('article', 'image', '42');
+		$dir = FileManagerHarness::resolveUploadDirectory('article', 'image', '42');
 		$this->assertNotNull($dir);
 		$this->assertStringStartsWith(realpath($this->root), $dir);
 	}
@@ -249,7 +249,7 @@ class CkFileTest extends TestCase {
 		$this->removeDir($this->root);
 		$this->assertDirectoryDoesNotExist($this->root);
 
-		$dir = CkFileHarness::resolveUploadDirectory('article', 'image', '42');
+		$dir = FileManagerHarness::resolveUploadDirectory('article', 'image', '42');
 
 		$this->assertNotNull($dir);
 		$this->assertDirectoryExists($this->root);
@@ -257,9 +257,9 @@ class CkFileTest extends TestCase {
 	}
 
 	public function testResolveUploadDirectoryRejectsTraversal() {
-		$this->assertNull(CkFileHarness::resolveUploadDirectory('../../etc', 'image', '42'));
-		$this->assertNull(CkFileHarness::resolveUploadDirectory('article', 'image', '../../etc'));
-		$this->assertNull(CkFileHarness::resolveUploadDirectory('article', 'php', '42'));
+		$this->assertNull(FileManagerHarness::resolveUploadDirectory('../../etc', 'image', '42'));
+		$this->assertNull(FileManagerHarness::resolveUploadDirectory('article', 'image', '../../etc'));
+		$this->assertNull(FileManagerHarness::resolveUploadDirectory('article', 'php', '42'));
 	}
 
 	public function testResolveUploadDirectoryRejectsSymlinkEscape() {
@@ -279,7 +279,7 @@ class CkFileTest extends TestCase {
 			$this->markTestSkipped('Symlink not supported');
 		}
 
-		$this->assertNull(CkFileHarness::resolveUploadDirectory('article', 'image', '42'));
+		$this->assertNull(FileManagerHarness::resolveUploadDirectory('article', 'image', '42'));
 
 		unlink($link);
 		rmdir($outside);
@@ -290,7 +290,7 @@ class CkFileTest extends TestCase {
 		mkdir($dir, 0777, true);
 		file_put_contents($dir . '/photo.jpg', 'x');
 
-		$this->assertTrue(CkFileHarness::deleteFile($dir, 'photo.jpg'));
+		$this->assertTrue(FileManagerHarness::deleteFile($dir, 'photo.jpg'));
 		$this->assertFileDoesNotExist($dir . '/photo.jpg');
 	}
 
@@ -299,11 +299,11 @@ class CkFileTest extends TestCase {
 		mkdir($dir, 0777, true);
 		file_put_contents($this->root . '/secret.txt', 'x');
 
-		$this->assertFalse(CkFileHarness::deleteFile($dir, '../secret.txt'));
-		$this->assertFalse(CkFileHarness::deleteFile($dir, '../../secret.txt'));
-		$this->assertFalse(CkFileHarness::deleteFile($dir, '/etc/passwd'));
-		$this->assertFalse(CkFileHarness::deleteFile($dir, 'missing.txt'));
-		$this->assertFalse(CkFileHarness::deleteFile($dir, ''));
+		$this->assertFalse(FileManagerHarness::deleteFile($dir, '../secret.txt'));
+		$this->assertFalse(FileManagerHarness::deleteFile($dir, '../../secret.txt'));
+		$this->assertFalse(FileManagerHarness::deleteFile($dir, '/etc/passwd'));
+		$this->assertFalse(FileManagerHarness::deleteFile($dir, 'missing.txt'));
+		$this->assertFalse(FileManagerHarness::deleteFile($dir, ''));
 		$this->assertFileExists($this->root . '/secret.txt');
 
 		unlink($this->root . '/secret.txt');
@@ -312,7 +312,7 @@ class CkFileTest extends TestCase {
 	public function testEscapeAttr() {
 		$this->assertEquals(
 			'&quot;&lt;script&gt;&#039;&amp;',
-			CkFileHarness::escapeAttr('"<script>\'&')
+			FileManagerHarness::escapeAttr('"<script>\'&')
 		);
 	}
 
@@ -323,32 +323,49 @@ class CkFileTest extends TestCase {
 		$this->assertStringNotContainsString('{FILE_CLICK}', $template);
 		$this->assertStringNotContainsString('onclick=', $template);
 		$this->assertStringContainsString('data-file-url="{FILE_SRC}"', $template);
-		$this->assertStringContainsString('data-func-num="{CKEDITOR_FUNC_NUM}"', $template);
+		$this->assertStringContainsString('data-func-num="{FUNC_NUM}"', $template);
 		$this->assertStringContainsString('data-confirm=', $template);
 	}
 
 	/**
-	 * Lot 1.2: the popup must be able to answer a driver that is not
-	 * CKEditor 4, while keeping the CKEditor 4 callback path.
+	 * The popup answers through `postMessage` only: no editor brand leaks into
+	 * the browser side anymore.
 	 */
 	public function testBrowseTemplatePostsSelectionMessage() {
 		$template = file_get_contents(__DIR__ . '/../../../src/Application/Editor/Browse.html');
 
 		$this->assertStringContainsString("type: 'sy-wysiwyg:file-selected'", $template);
 		$this->assertStringContainsString('window.location.origin', $template);
-		$this->assertStringContainsString('opener.CKEDITOR.tools.callFunction(funcNum, url)', $template);
+		$this->assertStringNotContainsString('CKEDITOR', $template);
+	}
+
+	/** The old trait name stays usable, the new one carries the code. */
+	public function testCkFileIsADeprecatedAlias() {
+		$alias = new class {
+			use \Sy\Bootstrap\Application\Editor\CkFile;
+		};
+		$current = new class {
+			use \Sy\Bootstrap\Application\Editor\FileManager;
+		};
+
+		$this->assertTrue(method_exists($alias, 'browseAction'));
+		$this->assertTrue(method_exists($alias, 'uploadAction'));
+		$this->assertSame(
+			array_keys(get_class_methods($current)),
+			array_keys(get_class_methods($alias))
+		);
 	}
 
 	public function testBrowseTemplateEscapesFileNames() {
 		$c = new \Sy\Component\WebComponent();
 		$c->setTemplateFile(__DIR__ . '/../../../src/Application/Editor/Browse.html');
 		$c->setVars([
-			'CKEDITOR_FUNC_NUM' => 3,
-			'DELETE_URL'        => CkFileHarness::escapeAttr('/editor/article/browse?id=1&type=image'),
+			'FUNC_NUM'          => 3,
+			'DELETE_URL'        => FileManagerHarness::escapeAttr('/editor/article/browse?id=1&type=image'),
 		]);
 		$c->setVars([
-			'FILE_NAME' => CkFileHarness::escapeAttr('a"b<c.jpg'),
-			'FILE_SRC'  => CkFileHarness::escapeAttr('/upload/article/image/1/a%22b.jpg'),
+			'FILE_NAME' => FileManagerHarness::escapeAttr('a"b<c.jpg'),
+			'FILE_SRC'  => FileManagerHarness::escapeAttr('/upload/article/image/1/a%22b.jpg'),
 		]);
 		$c->setBlock('IMAGE_BLOCK');
 		$html = (string) $c;

@@ -16,7 +16,7 @@ use Sy\Bootstrap\Wysiwyg\Lib\ComponentArgs;
  * A consumer only writes:
  *
  *   class Content extends \Sy\Bootstrap\Component\Api {
- *       use CkFile;
+ *       use FileManager;
  *       use Render;
  *
  *       protected function renderTranslators(string $lang): array {

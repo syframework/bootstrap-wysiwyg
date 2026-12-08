@@ -224,7 +224,7 @@ What the driver maps:
 | `templates-json` | `templates: [{title, description, content}]` (the screenshot is CKEditor-only) |
 | `image-class` | added on `SetContent`, `ExecCommand` and in `GetContent` |
 | `image-strip-style` | drops `width` / `height` (attributes and CSS) at the same hooks |
-| `upload.image.upload` | `images_upload_handler` → multipart `POST ?json` to `CkFile` |
+| `upload.image.upload` | `images_upload_handler` → multipart `POST ?json` to `FileManager` |
 | `upload.*.browse` | `file_picker_callback` + the `sy-wysiwyg:file-selected` `postMessage` |
 | `autosave.on-blur` / `on-dialog-close` | `blur` event; `CloseWindow` (HugeRTE carries no dialog name, any modal close counts) |
 | `config` | the raw HugeRTE init object, consumer keys always win |
@@ -345,7 +345,7 @@ actions. The class lives in this package, so bootstrap's
 `Application::controllerClass()` resolves the route without knowing where the
 backend is implemented. Plugin classes stay in the consuming packages
 (`Sy\Bootstrap\Application\Editor\Article`, `...\Content`, `...\Place`) and use
-the `CkFile` trait from the same namespace. Browse deletes require the session
+the `FileManager` trait from the same namespace. Browse deletes require the session
 CSRF token (`csrf`) in addition to the same-origin check; `browseAction()`
 rejects a missing or mismatched token before touching the file.
 

@@ -256,7 +256,7 @@
 
 	/**
 	 * Add a `json` flag to an upload URL, keeping a relative URL relative: the
-	 * `CkFile` backend only tests `isset($_GET['json'])`.
+	 * `FileManager` backend only tests `isset($_GET['json'])`.
 	 */
 	function withFlag(url, flag) {
 		if (!url) return url;
@@ -766,7 +766,7 @@
 	}
 
 	/**
-	 * Multipart upload towards `CkFile::uploadAction()` (`?json`).
+	 * Multipart upload towards `FileManager::uploadAction()` (`?json`).
 	 *
 	 * The backend answers `{uploaded, filename, url, error: {message}}`; the
 	 * handler resolves the URL and rejects with the server message, which
