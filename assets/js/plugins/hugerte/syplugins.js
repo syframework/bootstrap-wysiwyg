@@ -1436,16 +1436,24 @@
 		}
 
 		function onScroll() {
-			hideHover();
+			// The scroll moves the content under a still pointer: re-measuring
+			// keeps the ring on the block a click would frame, instead of
+			// dropping it until the next mouse move.
+			measure();
 			if (current) place(current);
 		}
 
 		var hoverFrame = 0;
-		var hoverPoint = null;
+		var hoverPoint = null;   // last pointer position, kept across scrolls
 
 		/** One measurement per animation frame, whatever the pointer rate. */
 		function onMouseMove(event) {
 			hoverPoint = {x: event.clientX, y: event.clientY, target: event.target};
+			measure();
+		}
+
+		/** Re-measure the ring for the last pointer position. */
+		function measure() {
 			if (hoverFrame) return;
 			var view = doc.defaultView || window;
 			var schedule = typeof view.requestAnimationFrame === 'function'
@@ -1453,13 +1461,11 @@
 				: function (cb) { return setTimeout(cb, 16); };
 			hoverFrame = schedule(function () {
 				hoverFrame = 0;
-				var point = hoverPoint;
-				hoverPoint = null;
-				if (!point) {
+				if (!hoverPoint) {
 					hideHover();
 					return;
 				}
-				hoverBlock(blockOf(editor, nodeUnder(point)));
+				hoverBlock(blockOf(editor, nodeUnder(hoverPoint)));
 			});
 		}
 
@@ -1494,6 +1500,7 @@
 		}
 
 		function onMouseLeave() {
+			hoverPoint = null;
 			hideHover();
 		}
 

@@ -1141,6 +1141,21 @@ describe('insert line (selection frame)', () => {
 		}
 	});
 
+	it('keeps the ring when the content scrolls under a still pointer', async () => {
+		await boot({insertLine: true}, '<p>page</p>');
+
+		const paragraph = editor.getBody().querySelector('p');
+		paragraph.dispatchEvent(new MouseEvent('mousemove', {bubbles: true}));
+		await new Promise((resolve) => setTimeout(resolve, 40));
+		expect(editor.__syInsertLine.hovered()).toBe(paragraph);
+
+		document.dispatchEvent(new Event('scroll', {bubbles: true}));
+		await new Promise((resolve) => setTimeout(resolve, 40));
+
+		expect(editor.__syInsertLine.hovered()).toBe(paragraph);
+		expect(editor.__syInsertLine.hover.getAttribute('data-visible')).toBe('1');
+	});
+
 	it('rings the locked island, never a block rendered inside it', async () => {
 		await boot({insertLine: true}, '<div data-sylock="html" contenteditable="false"><p>verrouillé</p></div>');
 
