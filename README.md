@@ -247,12 +247,28 @@ slots, rendered HTML, translations, `translate-url`, `translate-lang`, labels.
 | `<div data-sycomponent="Contact">{CONTACT}</div>` | the rendered HTML, `contenteditable="false"` | the `{CONTACT}` slot, exactly as received |
 | `{"key"}` | `<span class="sytranslate" data-key="key">value</span>` | `{"key"}` |
 | `data-sylock="attributes"` | a snapshot in `data-sylock-attributes`, editing allowed inside | the original attributes |
-| `data-sylock="html"` | `contenteditable="false"`, `.mceNonEditable` | the block, without either marker |
-| `data-sylock` (no value, or any value but `attributes`) | `contenteditable="false"`, `.mceNonEditable` | the attribute, unchanged |
+| `data-sylock="html"` | `contenteditable="false"`, `.mceNonEditable` | the whole block, verbatim |
+| `data-sylock` (no value, or any value but `attributes`) | `contenteditable="false"`, `.mceNonEditable` | the whole block, verbatim |
 
 `data-sylock="html"` and the bare `data-sylock` are the same full lock: the
 explicit value is the documented one, the bare attribute is the CKEditor 4
 form kept for stored content. Any other value locks the block too.
+
+**A full lock is opaque for the engine.** HugeRTE rewrites whatever it parses:
+with `valid_elements` / `custom_elements` a custom element still loses its
+attributes, a `<template>` loses its content, and `v-*` / `{{ mustache }}`
+disappear — measured on 1.0.15, no option combination preserves them. So the
+block never reaches the parser: `BeforeSetContent` swaps it for an inert
+carrier (`div[data-sy-lock-raw]`), `SetContent` rebuilds the real node from the
+captured markup, `BeforeGetContent` puts the carrier back and `GetContent`
+writes the markup verbatim in place of it. Consequences:
+
+- the saved HTML is the author markup, byte for byte (attribute quoting
+  aside), whatever the editor or a plugin did inside meanwhile;
+- a component (`data-sycomponent`) or a translation slot placed *inside* a full
+  lock is not masked: it is saved as written, the lock wins;
+- `data-sylock="attributes"` is **not** opaque: its content stays editable, so
+  a web component subtree belongs under a full lock, not under `attributes`.
 
 `sytranslate` adds a toolbar button (icon only, tooltip *Insert a translation*):
 it inserts a new slot at the selection, or edits the slot under the caret
