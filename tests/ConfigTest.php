@@ -44,6 +44,8 @@ class ConfigTest extends TestCase {
 		$this->assertSame(['span', 'i'], $config['preserveEmpty']);
 		$this->assertTrue($config['normalizeEmptyBlocks']);
 		$this->assertSame([], $config['templatesJson']);
+		// No endpoint by default: the template dialog keeps its raw preview.
+		$this->assertNull($config['templatesPreviewUrl']);
 		$this->assertSame([], $config['extraPlugins']);
 		$this->assertSame([], $config['removePlugins']);
 		$this->assertSame('', $config['imageClass']);
@@ -513,6 +515,21 @@ class ConfigTest extends TestCase {
 		]))->toArray();
 
 		$this->assertSame('/editor/render', $config['components']['renderUrl']);
+	}
+
+	public function testTemplatesPreviewUrl() {
+		$config = Config::resolve($this->options([
+			'assets'    => [
+				'engine'    => '/assets/js/wysiwyg.js',
+				'editor-js' => '/hugerte.min.js',
+				'plugins'   => '/assets/js/plugins',
+			],
+			'templates-json'         => ['/assets/wysiwyg/templates/{LANG}.json'],
+			'templates-preview-url'  => '/editor/place/template-preview',
+		]))->toArray();
+
+		$this->assertSame(['/assets/wysiwyg/templates/fr.json'], $config['templatesJson']);
+		$this->assertSame('/editor/place/template-preview', $config['templatesPreviewUrl']);
 	}
 
 	public function testComponentsMetadataUrlDisablesTheEmbeddedPayload() {

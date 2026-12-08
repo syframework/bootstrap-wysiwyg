@@ -961,11 +961,16 @@
 			}
 			if (typeof item.title !== 'string' || item.title === '') return;
 			if (typeof item.content !== 'string' || item.content === '') return;
-			out.push({
+			var entry = {
 				title: item.title,
 				description: typeof item.description === 'string' ? item.description : '',
 				content: item.content.replace(TRAILING_EMPTY_BLOCK, '')
-			});
+			};
+			// Origin of the entry, sent by the engine: the dialog needs it to
+			// ask the server for a rendered preview.
+			if (typeof item.list === 'string' && item.list !== '') entry.list = item.list;
+			if (typeof item.index === 'number') entry.index = item.index;
+			out.push(entry);
 		}
 		if (Object.prototype.toString.call(data) === '[object Array]') data.forEach(push);
 		else push(data);
@@ -1125,16 +1130,74 @@
 		return out;
 	}
 
-	/** Write `html` in the preview iframe, with the page stylesheets cloned. */
-	function renderTemplatePreview(editor, frame, html) {
+	/**
+	 * Write `html` in the preview iframe, with the page stylesheets cloned and
+	 * the CSS of the rendered components appended (`css` URLs).
+	 */
+	function renderTemplatePreview(editor, frame, html, css) {
 		var doc = frame && frame.contentDocument;
 		if (!doc) return;
+		var extra = '';
+		(Array.isArray(css) ? css : []).forEach(function (url) {
+			if (typeof url === 'string' && url !== '') {
+				extra += '<link rel="stylesheet" href="' + escapeAttribute(url) + '">';
+			}
+		});
 		doc.open();
-		doc.write('<!DOCTYPE html><html><head>' + pageStyleTags(editor)
+		doc.write('<!DOCTYPE html><html><head>' + pageStyleTags(editor) + extra
 			+ '<style>html,body{margin:0;padding:12px;box-sizing:border-box}'
 			+ 'body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px}'
 			+ 'img{max-width:100%;height:auto}</style></head><body>' + html + '</body></html>');
 		doc.close();
+	}
+
+	/**
+	 * Rendered preview from the consumer endpoint (`templates-preview-url`).
+	 *
+	 * `list` and `index` identify the template the way the neutral list does:
+	 * a title is translated and not unique, an index alone says nothing. The
+	 * server resolves the translations and the components and answers
+	 * `{status: 'ok', html, css}`.
+	 */
+	function fetchTemplatePreview(editor, item) {
+		var sy = settings(editor);
+		var body = new URLSearchParams();
+		body.set('list', item.list);
+		body.set('index', String(item.index));
+		if (typeof sy.translateLang === 'string' && sy.translateLang !== '') body.set('lang', sy.translateLang);
+		return fetch(sy.previewUrl, {
+			method: 'POST',
+			credentials: 'same-origin',
+			body: body
+		}).then(function (response) {
+			return response.ok ? response.json() : null;
+		}).then(function (data) {
+			if (!data || data.status !== 'ok' || typeof data.html !== 'string') {
+				throw new Error('SyWysiwyg: template preview failed');
+			}
+			return data;
+		});
+	}
+
+	/**
+	 * Preview one entry: rendered by the consumer when it declared an endpoint,
+	 * the raw snippet otherwise (and whenever the render fails).
+	 */
+	function previewTemplate(editor, frame, item) {
+		if (!frame || !item) return;
+		var sy = settings(editor);
+		var remote = typeof sy.previewUrl === 'string' && sy.previewUrl !== '' &&
+			typeof item.list === 'string' && typeof item.index === 'number';
+		if (!remote) {
+			renderTemplatePreview(editor, frame, item.content);
+			return;
+		}
+		fetchTemplatePreview(editor, item).then(function (data) {
+			renderTemplatePreview(editor, frame, data.html, data.css);
+		}).catch(function () {
+			// A preview is not worth losing the dialog: fall back to the source.
+			renderTemplatePreview(editor, frame, item.content);
+		});
 	}
 
 	/** The preview iframe of the dialog currently open. */
@@ -1181,7 +1244,7 @@
 						{
 							type: 'htmlpanel',
 							html: '<div class="sy-template-preview" style="margin-top:.6rem">'
-								+ '<iframe title="Aperçu du modèle" style="display:block;width:100%;height:360px;'
+								+ '<iframe sandbox="allow-same-origin" title="Aperçu du modèle" style="display:block;width:100%;height:360px;'
 								+ 'border:1px solid rgba(17,24,39,.16);border-radius:.4rem;background:#fff"></iframe>'
 								+ '</div>'
 						}
@@ -1195,8 +1258,7 @@
 				onChange: function (api, details) {
 					if (details && details.name && details.name !== 'template') return;
 					current = selected(api);
-					var frame = previewFrame(win);
-					if (frame) renderTemplatePreview(editor, frame, current.content);
+					previewTemplate(editor, previewFrame(win), current);
 				},
 				onSubmit: function (api) {
 					var item = selected(api);
@@ -1207,11 +1269,10 @@
 
 			// The iframe is in the DOM as soon as the dialog is drawn.
 			var frame = previewFrame(win);
-			if (frame) renderTemplatePreview(editor, frame, current.content);
+			if (frame) previewTemplate(editor, frame, current);
 			else {
 				setTimeout(function () {
-					var later = previewFrame(win);
-					if (later) renderTemplatePreview(editor, later, current.content);
+					previewTemplate(editor, previewFrame(win), current);
 				}, 0);
 			}
 		});

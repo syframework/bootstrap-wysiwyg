@@ -1108,6 +1108,102 @@ describe('insert line (selection frame)', () => {
 		expect(nodes[1].className).toBe('row');
 	});
 
+	/** The dialog's preview iframe, as `previewFrame()` finds it. */
+	function mountPreviewFrame() {
+		const wrap = document.createElement('div');
+		wrap.className = 'sy-template-preview';
+		const frame = document.createElement('iframe');
+		wrap.appendChild(frame);
+		document.body.appendChild(wrap);
+		return frame;
+	}
+
+	function previewResponse(html, css) {
+		return vi.fn(() => Promise.resolve({
+			ok: true,
+			status: 200,
+			json: () => Promise.resolve({status: 'ok', html, css}),
+		}));
+	}
+
+	const PLACE_LIST = '/assets/wysiwyg/templates/place/fr.json';
+
+	it('asks the consumer endpoint for a rendered preview', async () => {
+		await boot({
+			previewUrl: '/editor/place/template-preview',
+			translateLang: 'fr',
+			templates: [
+				{title: 'Encart', content: '<div class="alert">Encart</div>', list: PLACE_LIST, index: 0},
+				{title: 'Deux colonnes', content: '<div class="row"></div>', list: PLACE_LIST, index: 1},
+			],
+		});
+
+		// Drain the deferred preview of the previous test: it looks its iframe
+		// up in the whole document and would write into this one.
+		await flush();
+		const frame = mountPreviewFrame();
+		const fetchMock = previewResponse('<h2>Mon titre</h2>', ['/assets/css/place.css']);
+		vi.stubGlobal('fetch', fetchMock);
+
+		editor.buttons.sytemplate.onAction();
+		await flush();
+		await flush();
+
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		const [url, init] = fetchMock.mock.calls[0];
+		expect(url).toBe('/editor/place/template-preview');
+		expect(init.method).toBe('POST');
+		expect(init.credentials).toBe('same-origin');
+		// A title is translated and not unique: the list URL and the index
+		// are what identify the template server-side.
+		expect(init.body.get('list')).toBe(PLACE_LIST);
+		expect(init.body.get('index')).toBe('0');
+		expect(init.body.get('lang')).toBe('fr');
+
+		const doc = frame.contentDocument;
+		expect(doc.body.innerHTML).toContain('<h2>Mon titre</h2>');
+		expect(doc.head.innerHTML).toContain('/assets/css/place.css');
+	});
+
+	it('falls back to the raw snippet when the preview fails', async () => {
+		await boot({
+			previewUrl: '/editor/place/template-preview',
+			templates: [{title: 'Encart', content: '<div class="alert">Encart</div>', list: PLACE_LIST, index: 0}],
+		});
+
+		// Drain the deferred preview of the previous test: it looks its iframe
+		// up in the whole document and would write into this one.
+		await flush();
+		const frame = mountPreviewFrame();
+		vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ok: false, status: 500, json: () => Promise.resolve(null)})));
+
+		editor.buttons.sytemplate.onAction();
+		await flush();
+		await flush();
+
+		// The snippet still shows: a failed preview must not empty the dialog.
+		expect(frame.contentDocument.body.innerHTML).toContain('<div class="alert">Encart</div>');
+	});
+
+	it('does not request a preview without an endpoint', async () => {
+		await boot({
+			templates: [{title: 'Encart', content: '<div class="alert">Encart</div>', list: PLACE_LIST, index: 0}],
+		});
+
+		// Drain the deferred preview of the previous test: it looks its iframe
+		// up in the whole document and would write into this one.
+		await flush();
+		const frame = mountPreviewFrame();
+		const fetchMock = vi.fn();
+		vi.stubGlobal('fetch', fetchMock);
+
+		editor.buttons.sytemplate.onAction();
+		await flush();
+
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(frame.contentDocument.body.innerHTML).toContain('<div class="alert">Encart</div>');
+	});
+
 	it('does not register the template button without templates', async () => {
 		await boot(sy, trailing);
 		expect(editor.buttons.sytemplate).toBeUndefined();

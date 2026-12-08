@@ -95,6 +95,9 @@ class Config {
 			'preserveEmpty'        => self::stringList($raw, 'preserve-empty', ['span', 'i']),
 			'normalizeEmptyBlocks' => self::bool($raw, 'normalize-empty-blocks', true),
 			'templatesJson'        => self::templatesJson($raw),
+			// Endpoint that renders a template for the dialog preview: the
+			// consumer resolves its own translations and components.
+			'templatesPreviewUrl'  => self::nullableString($raw, 'templates-preview-url'),
 			'extraPlugins'         => self::stringList($raw, 'extra-plugins', []),
 			'removePlugins'        => self::stringList($raw, 'remove-plugins', []),
 

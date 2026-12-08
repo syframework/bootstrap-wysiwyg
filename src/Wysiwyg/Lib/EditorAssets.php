@@ -40,11 +40,11 @@ class EditorAssets {
 	}
 
 	/**
-	 * Neutral template root (`templates-json` lists and their images).
+	 * Neutral template root (`templates-json` lists).
 	 *
 	 * `@sy install` copies a package `assets/` directory under `<web>/assets`,
 	 * so the neutral root is `/assets/wysiwyg/templates` — independent of the
-	 * editor: a driver resolves the JSON `imagesPath` against the file URL.
+	 * editor, which only receives the parsed lists.
 	 *
 	 * @return string
 	 */
