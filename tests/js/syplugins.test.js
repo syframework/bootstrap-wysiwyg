@@ -1185,6 +1185,44 @@ describe('insert line (selection frame)', () => {
 		expect(frame.contentDocument.body.innerHTML).toContain('<div class="alert">Encart</div>');
 	});
 
+	it('keeps the last chosen template when an older preview answers late', async () => {
+		await boot({
+			previewUrl: '/editor/place/template-preview',
+			templates: [
+				{title: 'Encart', content: '<div class="alert">Encart</div>', list: PLACE_LIST, index: 0},
+				{title: 'Deux colonnes', content: '<div class="row"></div>', list: PLACE_LIST, index: 1},
+			],
+		});
+
+		// Drain the deferred preview of the previous test: it looks its iframe
+		// up in the whole document and would write into this one.
+		await flush();
+		const frame = mountPreviewFrame();
+
+		const pending = [];
+		vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => pending.push(resolve))));
+		const answer = (html) => ({ok: true, status: 200, json: () => Promise.resolve({status: 'ok', html, css: []})});
+
+		editor.buttons.sytemplate.onAction();
+		await flush();
+		expect(pending).toHaveLength(1);
+
+		// The author picks another entry while the first answer is in flight.
+		editor.dialogs[0].onChange({getData: () => ({template: '1'})}, {name: 'template'});
+		await flush();
+		expect(pending).toHaveLength(2);
+
+		// The stale answer lands last: it must not overwrite the current entry.
+		pending[1](answer('<p>deux colonnes</p>'));
+		await flush();
+		pending[0](answer('<p>encart</p>'));
+		await flush();
+
+		const body = frame.contentDocument.body.innerHTML;
+		expect(body).toContain('deux colonnes');
+		expect(body).not.toContain('encart');
+	});
+
 	it('does not request a preview without an endpoint', async () => {
 		await boot({
 			templates: [{title: 'Encart', content: '<div class="alert">Encart</div>', list: PLACE_LIST, index: 0}],

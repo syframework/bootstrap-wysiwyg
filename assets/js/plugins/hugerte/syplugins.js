@@ -905,8 +905,9 @@
 	 * matches on its own, and a live switch is followed without any code. A
 	 * classic editor — and the CMS, which edits in its own iframe — owns a
 	 * separate document where the attribute does not exist, so the palette
-	 * would stay on the library default. The attribute is copied, nothing else:
-	 * the document keeps no listener and no state of its own.
+	 * would stay on the library default. The attribute is copied and never
+	 * owned: the content document keeps no state of its own, and the host
+	 * attribute is what `installInsertLine()` watches for it.
 	 */
 	function syncInsertTheme(doc) {
 		if (!doc || doc === document || !doc.documentElement) return;
@@ -919,8 +920,8 @@
 	function insertStyle(editor) {
 		var doc = editor.getDoc();
 		if (!doc || !doc.head) return;
-		// Before the guard: a theme switched while a framed editor is open is
-		// picked up on the next call.
+		// Before the guard: the palette follows the theme, the style element
+		// itself is written once per document.
 		syncInsertTheme(doc);
 		if (doc.getElementById(INSERT_STYLE_ID)) return;
 		var style = doc.createElement('style');
@@ -1226,10 +1227,18 @@
 	/**
 	 * Preview one entry: rendered by the consumer when it declared an endpoint,
 	 * the raw snippet otherwise (and whenever the render fails).
+	 *
+	 * The dialog previews on every selection change, and a rendered preview is
+	 * an asynchronous round trip: a slow answer for the entry picked first would
+	 * land after the answer for the entry picked second. The counter makes the
+	 * latest request the only one allowed to draw, whichever resolves first.
 	 */
+	var previewRequest = 0;
+
 	function previewTemplate(editor, frame, item) {
 		if (!frame || !item) return;
 		var sy = settings(editor);
+		var request = ++previewRequest;
 		var remote = typeof sy.previewUrl === 'string' && sy.previewUrl !== '' &&
 			typeof item.list === 'string' && typeof item.index === 'number';
 		if (!remote) {
@@ -1237,8 +1246,10 @@
 			return;
 		}
 		fetchTemplatePreview(editor, item).then(function (data) {
+			if (request !== previewRequest) return;
 			renderTemplatePreview(editor, frame, data.html, data.css);
 		}).catch(function () {
+			if (request !== previewRequest) return;
 			// A preview is not worth losing the dialog: fall back to the source.
 			renderTemplatePreview(editor, frame, item.content);
 		});
@@ -1443,6 +1454,14 @@
 		// A framed editor reloads its content on save: resync the palette then,
 		// since the host theme may have changed meanwhile.
 		editor.on('SetContent', function () { syncInsertTheme(doc); });
+		// A live switch never reaches the framed document on its own: follow the
+		// host attribute, so the palette changes with the rest of the page
+		// instead of waiting for the next content reload.
+		var themeObserver = null;
+		if (doc !== document && typeof MutationObserver === 'function' && document.documentElement) {
+			themeObserver = new MutationObserver(function () { syncInsertTheme(doc); });
+			themeObserver.observe(document.documentElement, {attributes: true, attributeFilter: [THEME_ATTRIBUTE]});
+		}
 
 		function overlay(tag, className, content) {
 			var element = doc.createElement(tag);
@@ -1789,6 +1808,10 @@
 			root.removeEventListener('mousemove', onMouseMove);
 			root.removeEventListener('mouseleave', onMouseLeave);
 			if (doc.defaultView) doc.defaultView.removeEventListener('resize', onScroll);
+			if (themeObserver) {
+				themeObserver.disconnect();
+				themeObserver = null;
+			}
 			[hover, frame, line, before, after, up].forEach(function (element) {
 				if (element.parentNode) element.parentNode.removeChild(element);
 			});
