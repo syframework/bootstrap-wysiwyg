@@ -104,6 +104,31 @@ describe('data-sylock="attributes"', () => {
 	});
 });
 
+describe('bare data-sylock', () => {
+	// Stored content from CKEditor 4: the lock is the attribute itself, so
+	// `<div data-sylock>` (serialized `data-sylock=""`) locks the whole block.
+	it('locks the block like the historical widget did', async () => {
+		await boot({}, '<div data-sylock="" id="app"><strong>vue</strong></div>');
+
+		const block = editor.getBody().querySelector('[data-sylock]');
+		expect(block.getAttribute('contenteditable')).toBe('false');
+		expect(block.classList.contains('mceNonEditable')).toBe(true);
+
+		const html = serialize();
+
+		expect(html).toContain('id="app"');
+		expect(html).not.toContain('contenteditable');
+		expect(html).not.toContain('mceNonEditable');
+	});
+
+	it('keeps the value the author wrote', async () => {
+		await boot({}, '<div data-sylock="custom">bloc</div>');
+
+		expect(editor.getBody().querySelector('[data-sylock]').getAttribute('contenteditable')).toBe('false');
+		expect(serialize()).toContain('data-sylock="custom"');
+	});
+});
+
 describe('data-sylock="html"', () => {
 	it('locks the block in the editor and cleans it on save', async () => {
 		await boot({}, '<div data-sylock="html"><strong>locked</strong></div>');

@@ -248,6 +248,11 @@ slots, rendered HTML, translations, `translate-url`, `translate-lang`, labels.
 | `{"key"}` | `<span class="sytranslate" data-key="key">value</span>` | `{"key"}` |
 | `data-sylock="attributes"` | a snapshot in `data-sylock-attributes`, editing allowed inside | the original attributes |
 | `data-sylock="html"` | `contenteditable="false"`, `.mceNonEditable` | the block, without either marker |
+| `data-sylock` (no value, or any value but `attributes`) | `contenteditable="false"`, `.mceNonEditable` | the attribute, unchanged |
+
+`data-sylock="html"` and the bare `data-sylock` are the same full lock: the
+explicit value is the documented one, the bare attribute is the CKEditor 4
+form kept for stored content. Any other value locks the block too.
 
 `sytranslate` adds a toolbar button (icon only, tooltip *Insert a translation*):
 it inserts a new slot at the selection, or edits the slot under the caret
