@@ -541,17 +541,6 @@
 			];
 		}
 
-		// An image has no other dialog entry point here: spacing is the one
-		// change the toolbar button cannot target unambiguously (the caret
-		// may sit in the paragraph, not on the picture).
-		var image = node ? (node.nodeName === 'IMG' ? node : editor.dom.getParent(node, 'img', editor.getBody())) : null;
-		if (image && spacingOption(editor)) {
-			return [
-				{label: 'Espacement de l\'image…', icon: 'resize', run: function () {
-					openSpacingDialog(editor, image);
-				}}
-			];
-		}
 		return null;
 	}
 
@@ -2468,6 +2457,28 @@
 		if (typeof registry.addIcon === 'function') button.icon = 'resize';
 		else button.text = 'Espacement';
 		registry.addButton('syspacing', button);
+
+		// An image keeps the native context menu (link, image options…): the
+		// entry is *added* to it. The button alone cannot tell the picture
+		// from the paragraph holding it.
+		if (typeof registry.addContextMenu === 'function') {
+			registry.addContextMenu('syspacing', {
+				update: function (element) {
+					var body = editor.getBody();
+					if (!element || element.nodeType !== 1 || !body || !body.contains(element)) return [];
+					var image = element.nodeName === 'IMG' ? element : editor.dom.getParent(element, 'img', body);
+					if (!image) return [];
+					return [{
+						type: 'item',
+						text: 'Espacement de l\'image…',
+						icon: 'resize',
+						onAction: function () {
+							openSpacingDialog(editor, image);
+						}
+					}];
+				}
+			});
+		}
 	}
 
 	/* ---------------------------------------------------------------------

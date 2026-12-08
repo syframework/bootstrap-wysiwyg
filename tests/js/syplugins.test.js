@@ -1296,18 +1296,37 @@ describe('spacing', () => {
 		expect(editor.notifications[0].text).toBe('Sélectionnez un bloc ou une image.');
 	});
 
-	it('offers the spacing dialog in the context menu of an image', async () => {
+	it('adds its entry to the native context menu of an image', async () => {
 		await boot({spacing: option}, '<p><img src="/x.png"><br></p>');
+
+		const contextMenu = editor.contextMenus.syspacing;
+		expect(contextMenu).toBeDefined();
+
 		const image = editor.getBody().querySelector('img');
+		const items = contextMenu.update(image);
+		expect(items.map((item) => item.text)).toEqual(['Espacement de l\'image…']);
+		expect(items[0].icon).toBe('resize');
 
-		image.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 20, clientY: 30}));
+		// Anywhere else, the native menu stays untouched.
+		expect(contextMenu.update(editor.getBody().querySelector('p'))).toEqual([]);
+		expect(contextMenu.update(editor.getBody())).toEqual([]);
 
-		const buttons = Array.from(document.querySelectorAll('.sy-wysiwyg-menu button'));
-		expect(buttons.map((button) => button.textContent)).toEqual(['Espacement de l\'image…']);
-
-		buttons[0].click();
+		items[0].onAction();
 		submit({group: '0', scale: '2'});
 
 		expect(image.getAttribute('class')).toBe('mb-2');
+	});
+
+	it('leaves the context menu of an image to HugeRTE', async () => {
+		await boot({spacing: option}, '<p><img src="/x.png"><br></p>');
+		const image = editor.getBody().querySelector('img');
+
+		const event = new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 20, clientY: 30});
+		image.dispatchEvent(event);
+
+		// The custom menu (locked islands) does not take over: no menu, and
+		// the event is left to the editor, which opens its own.
+		expect(document.querySelector('.sy-wysiwyg-menu')).toBeNull();
+		expect(event.defaultPrevented).toBe(false);
 	});
 });
