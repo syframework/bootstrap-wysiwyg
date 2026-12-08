@@ -1118,6 +1118,50 @@ describe('insert line (selection frame)', () => {
 		expect(editor.__syInsertLine.hover.getAttribute('data-visible')).toBe('0');
 	});
 
+	it('follows the caret, not the box under the pointer', async () => {
+		await boot({insertLine: true}, '<div class="col"><p>colonne</p></div>');
+
+		const column = editor.getBody().querySelector('.col');
+		const paragraph = column.querySelector('p');
+		// The pointer sits in the empty padding of the column: the box under
+		// it is the column, but a click puts the caret in the paragraph.
+		document.caretRangeFromPoint = () => {
+			const range = document.createRange();
+			range.setStart(paragraph.firstChild, 0);
+			return range;
+		};
+
+		try {
+			column.dispatchEvent(new MouseEvent('mousemove', {bubbles: true, clientX: 10, clientY: 10}));
+			await new Promise((resolve) => setTimeout(resolve, 40));
+
+			expect(editor.__syInsertLine.hovered()).toBe(paragraph);
+		} finally {
+			delete document.caretRangeFromPoint;
+		}
+	});
+
+	it('rings the locked island, never a block rendered inside it', async () => {
+		await boot({insertLine: true}, '<div data-sylock="html" contenteditable="false"><p>verrouillé</p></div>');
+
+		const island = editor.getBody().querySelector('[data-sylock="html"]');
+		const paragraph = island.querySelector('p');
+		document.caretRangeFromPoint = () => {
+			const range = document.createRange();
+			range.setStart(paragraph.firstChild, 0);
+			return range;
+		};
+
+		try {
+			paragraph.dispatchEvent(new MouseEvent('mousemove', {bubbles: true, clientX: 10, clientY: 10}));
+			await new Promise((resolve) => setTimeout(resolve, 40));
+
+			expect(editor.__syInsertLine.hovered()).toBe(island);
+		} finally {
+			delete document.caretRangeFromPoint;
+		}
+	});
+
 	it('inserts a component at the aimed point, below the trailing block', async () => {
 		stubRender();
 		await boot(sy, trailing);

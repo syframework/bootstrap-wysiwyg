@@ -599,6 +599,9 @@
 	var INSERT_SELECTOR = 'p,div,section,article,aside,header,footer,h1,h2,h3,h4,h5,h6,ul,ol,table,blockquote,figure,pre';
 	// A parent that cannot hold block children: climbing further is required.
 	var INSERT_PHRASING = /^(P|H[1-6]|A|SPAN|LI|TD|TH|DT|DD|FIGCAPTION|PRE|BUTTON|LABEL|SUMMARY|STRONG|EM|B|I|U|S|CODE|SMALL|SUB|SUP)$/;
+	// Locked islands: the whole element is one block for the caret, so the
+	// hover rule stops at it instead of framing a `<p>` rendered inside it.
+	var LOCKED_SELECTOR = '[data-sycomponent],[data-sylock="html"],.mceNonEditable,[contenteditable="false"],[data-mce-contenteditable="false"]';
 
 	var INSERT_CSS = '.sy-insert-hover{position:fixed;z-index:989;display:none;pointer-events:none;'
 		+ 'border:1px dashed rgba(17,24,39,.34);border-radius:.3rem}'
@@ -1213,6 +1216,7 @@
 		up.setAttribute('aria-label', 'Remonter d\'un niveau');
 		up.setAttribute('title', 'Remonter d\'un niveau (Alt+\u2191)');
 
+		var hovered = null;    // block under the pointer, ring drawn around it
 		var deepest = null;    // deepest block around the caret
 		var raised = null;     // block the author climbed to, if any
 		var current = null;    // framed block, the insertion reference
@@ -1247,9 +1251,11 @@
 		 */
 		function hoverBlock(block) {
 			if (!block || block === current || !block.getBoundingClientRect || doc.querySelector('.tox-dialog')) {
+				hovered = null;
 				show(hover, false);
 				return;
 			}
+			hovered = block;
 			var rect = block.getBoundingClientRect();
 			hover.style.top = Math.round(rect.top) + 'px';
 			hover.style.left = Math.round(rect.left) + 'px';
@@ -1259,6 +1265,7 @@
 		}
 
 		function hideHover() {
+			hovered = null;
 			show(hover, false);
 		}
 
@@ -1433,12 +1440,12 @@
 			if (current) place(current);
 		}
 
-		var hovered = null;
 		var hoverFrame = 0;
+		var hoverPoint = null;
 
 		/** One measurement per animation frame, whatever the pointer rate. */
 		function onMouseMove(event) {
-			hovered = event.target;
+			hoverPoint = {x: event.clientX, y: event.clientY, target: event.target};
 			if (hoverFrame) return;
 			var view = doc.defaultView || window;
 			var schedule = typeof view.requestAnimationFrame === 'function'
@@ -1446,14 +1453,44 @@
 				: function (cb) { return setTimeout(cb, 16); };
 			hoverFrame = schedule(function () {
 				hoverFrame = 0;
-				var node = hovered;
-				hovered = null;
-				if (!node) {
+				var point = hoverPoint;
+				hoverPoint = null;
+				if (!point) {
 					hideHover();
 					return;
 				}
-				hoverBlock(blockOf(editor, node));
+				hoverBlock(blockOf(editor, nodeUnder(point)));
 			});
+		}
+
+		/**
+		 * The node a click would put the caret in.
+		 *
+		 * `event.target` is the box under the pointer, not the caret host: in
+		 * the empty padding of a column it is the column, while the click
+		 * lands in the nearest paragraph. `caretRangeFromPoint()` answers the
+		 * click question, so the dashed block is the one that gets framed.
+		 */
+		function nodeUnder(point) {
+			var range = null;
+			try {
+				if (typeof doc.caretRangeFromPoint === 'function') {
+					range = doc.caretRangeFromPoint(point.x, point.y);
+				} else if (typeof doc.caretPositionFromPoint === 'function') {
+					var position = doc.caretPositionFromPoint(point.x, point.y);
+					if (position) range = {startContainer: position.offsetNode};
+				}
+			} catch (error) {
+				range = null;
+			}
+			var node = range && range.startContainer ? range.startContainer : point.target;
+			// Text nodes have no `parentNode` issues here, but `blockOf` needs
+			// an element: climb once.
+			if (node && node.nodeType === 3) node = node.parentNode;
+			// A locked island (`sycomponent`, `data-sylock`) is one block: a
+			// click selects the island, never a `<p>` rendered inside it.
+			var locked = node && node.closest && node.closest(LOCKED_SELECTOR);
+			return locked && root.contains(locked) ? locked : node;
 		}
 
 		function onMouseLeave() {
@@ -1505,6 +1542,9 @@
 			blockOf: blockOfNode,
 			block: function () {
 				return current;
+			},
+			hovered: function () {
+				return hovered;
 			},
 			entries: function (element) {
 				return insertEntries(editor, afterAnchor(element));
