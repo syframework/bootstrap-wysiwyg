@@ -1,12 +1,18 @@
 # sy/bootstrap-wysiwyg
 
-Shared WYSIWYG engine and CKEditor backend for the `sy/bootstrap-*` plugins.
+Shared WYSIWYG engine and `/editor` backend for the `sy/bootstrap-*` plugins.
 
-The package owns the browser engine, the PHP component, the `/editor`
-browse/upload backend, CKEditor asset locations, the upload extension policy
-and the server-side component filter. It depends on `sy/bootstrap` for the
-generic API, upload and image helpers; `sy/bootstrap` never depends on this
-package.
+The package owns the browser engine (driving HugeRTE, the MIT fork of TinyMCE
+6), the PHP component, the `/editor` browse/upload backend, the editor asset
+locations, the upload extension policy and the server-side component filter. It
+depends on `sy/bootstrap` for the generic API, upload and image helpers;
+`sy/bootstrap` never depends on this package.
+
+`3.0.0` removed the CKEditor 4 driver: `assets/js/wysiwyg.js` only knows
+HugeRTE, the CKEditor 4 plugins and the `{ '@dtd': true }` ACF dialect are
+gone, and the schema is expressed with the native HugeRTE keys
+(`valid_elements`, `extended_valid_elements`, `invalid_elements`) passed
+through the `config` option.
 
 ## Requirements
 
@@ -14,10 +20,16 @@ package.
 - `ext-dom`
 - `ext-json`
 - `masterminds/html5 ^2.8`
-- `sy/bootstrap ^2.0`
+- `sy/bootstrap ^2.0 || ^3.0`
 
-CKEditor 4 itself is loaded from a CDN by default (`https://cdn.ckeditor.com`),
-so the browser needs network access unless a project sets `CKEDITOR_JS`.
+HugeRTE itself is loaded from jsDelivr by default
+(`https://cdn.jsdelivr.net/npm/hugerte@1.0.15/hugerte.min.js`), so the browser
+needs network access unless a project sets `WYSIWYG_EDITOR_JS` or `HUGERTE_JS`
+to a self-hosted build.
+
+The `sy*` features (component dialog, translation widget, locks, insertion
+frame, spacing dialog) ship as one HugeRTE plugin, `syplugins.js`, copied next
+to the engine under `assets/js/plugins/hugerte/`.
 
 ## Installation
 
@@ -67,16 +79,15 @@ $editor = new Editor([
         'file'  => ['browse' => $browseUrl, 'upload' => $uploadUrl, 'mode' => 'ajax'],
     ],
     'assets' => [
-        'engine'        => EditorAssets::engine(),
-        'ckeditor-js'   => EditorAssets::js(),
-        'ckeditor-root' => EditorAssets::root(),
+        'engine'    => EditorAssets::engine(),
+        'editor-js' => EditorAssets::hugerte(),
     ],
 ]);
 
 echo $editor; // <div id="article-content">…</div>
 ```
 
-The component renders the container, loads `assets.ckeditor-js` then
+The component renders the container, loads `assets.editor-js` then
 `assets.engine`, and emits a single inline call:
 
 ```js
@@ -90,11 +101,11 @@ project can use a CDN or rename its build.
 The component loads the engine as `…/wysiwyg.js?v=<stamp>`
 (`EditorAssets::version()` — the installed tag, the engine file mtime for a
 `dev-*` install, or the `WYSIWYG_VERSION` constant), and the engine forwards
-that stamp to the `sy*` plugin URLs it registers. This matters because CKEditor
-requests external plugins with a fixed `?t=` that no release ever changes:
-without the stamp, an upgraded install keeps running the engine or the plugin
-the browser cached first, and a new feature can silently look absent (for
-example `components.metadata-url` never being fetched).
+that stamp to the `syplugins` URL it registers. This matters because a CDN
+asset answers with a long TTL that no release changes: without the stamp, an
+upgraded install keeps running the engine or the plugin the browser cached
+first, and a new feature can silently look absent (for example
+`components.metadata-url` never being fetched).
 
 ### Instance registry
 
@@ -107,8 +118,8 @@ start/stop buttons without creating a second editor.
 | Option | Type | Default | Role |
 |---|---|---|---|
 | `element-id` | string | — | required, `/^[A-Za-z][A-Za-z0-9_-]*$/` |
-| `mode` | `inline\|classic` | `inline` | `CKEDITOR.inline()` or `CKEDITOR.replace()` |
-| `driver` | `auto\|ckeditor\|hugerte` | `auto` | editor library to drive; `auto` prefers CKEditor 4 while it is loaded |
+| `mode` | `inline\|classic` | `inline` | `inline: true` on the editable, or a classic editor on a hidden textarea |
+| `driver` | `auto\|hugerte` | `auto` | editor library to drive; `hugerte` is the only one since 3.0.0, `auto` resolves to it |
 | `container` | bool | `true` | render the element, or attach to an existing one |
 | `editable` | bool | `true` | `false` renders the container with no scripts |
 | `content` | string | `''` | server-rendered snapshot, already sanitized; re-applied on start when no `load-url` |
@@ -116,11 +127,9 @@ start/stop buttons without creating a second editor.
 | `save-url` / `save-data` | string / array | `null` / `[]` | POST on save |
 | `csrf` / `csrf-url` / `csrf-refresh` | string / string / int | `null` / `null` / `0` | token handling |
 | `upload.{image,file}.{browse,upload,mode,window}` | — | `ajax`, 400×400 | upload dialog mapping |
-| `config` | array | `[]` | raw CKEditor configuration |
-| `allowed-content` | `null\|true\|array` | `null` | ACF; `['@dtd' => true]` resolves to `CKEDITOR.dtd` |
-| `preserve-empty` | string[] | `['span','i']` | `CKEDITOR.dtd.$removeEmpty` |
+| `config` | array | `[]` | raw HugeRTE init options, forwarded untouched (`valid_elements`, `plugins`, `toolbar`, `style_formats`, …) |
+| `preserve-empty` | string[] | `['span','i']` | tags HugeRTE would drop when empty, declared through `extended_valid_elements` |
 | `normalize-empty-blocks` | bool | `true` | drop empty `<p>` from the payload |
-| `templates` / `templates-files` | string / string[] | `null` / `[]` | CKEditor-specific; `{LANG}` and `{CKEDITOR_ROOT}` are substituted by PHP |
 | `templates-json` | string[] | `[]` | neutral template lists, loaded by the engine before the editor mounts (see §Templates); `{LANG}` is substituted by PHP |
 | `extra-plugins` / `remove-plugins` | string[] | `[]` | union with `config` |
 | `image-class` | string | `''` | class added to every `<img>`, at insertion and on serialization (e.g. `img-fluid`) |
@@ -130,7 +139,7 @@ start/stop buttons without creating a second editor.
 | `translations` / `translate-url` / `translate-lang` / `translate-labels` | — | `{}` / null / null / `{}` | `sytranslate` widget: current values, POST endpoint, content language, dialog labels |
 | `guard-unload` | bool | `true` | single global `beforeunload` listener |
 | `autosave.{interval,on-blur,on-dialog-close}` | — | `0`, false, false | autosave |
-| `assets.{engine,editor-js,editor-root,plugins}` | string | — | `engine` and `editor-js` are required; `ckeditor-js` / `ckeditor-root` stay accepted as 1.x aliases |
+| `assets.{engine,editor-js,plugins}` | string | — | `engine` and `editor-js` are required; the CKEditor 4 aliases are gone |
 
 Unknown options are ignored; a mistyped option name never reaches the browser.
 Invalid types, reserved `save-data` keys (`content`, `csrf`), a reserved
@@ -153,7 +162,7 @@ before the POST.
 ## Engine lifecycle
 
 ```text
-start()   GET load-url (authoritative) or content snapshot -> CKEDITOR.inline|replace -> ready -> start
+start()   GET load-url (authoritative) or content snapshot -> hugerte.init({target, inline}) -> ready -> start
 save()    POST save-url {content, csrf, ...save-data} -> saved | error
 stop()    save when dirty, then restore and destroy -> stopped
 destroy() clears timers and listeners -> destroyed (idempotent)
@@ -188,9 +197,10 @@ mount(element, id, options, config) -> adapter | null
 An adapter exposes `raw` (the library instance published in `wysiwyg:*
 detail.editor`), `ready`, `config`, `getData()`, `setData()`, `destroy()`,
 `isDirty()`, `resetDirty()`, `onChange()`, `onBlur()` and `onDialogClose()`.
-`CKEDITOR` is the only driver today; `dependencies.driver` (an object, or a
-registered name) injects another one, which is how the test suite runs the
-whole lifecycle without an editor library. `detail.editor` is always the
+HugeRTE is the only registered driver since 3.0.0 — the CKEditor 4 driver and
+its global-state preparation are gone; `dependencies.driver` (an object) injects
+another one, which is how the test suite runs the whole lifecycle without an
+editor library. `detail.editor` is always the
 library instance, never the adapter, so a consumer that needs library-specific
 wiring keeps working unchanged.
 
@@ -199,9 +209,8 @@ applied by the driver, so a consumer never repeats that plumbing.
 
 ### HugeRTE driver
 
-`driver: "hugerte"` (or `"auto"` on a page that does not load CKEditor) runs
-the same lifecycle on **HugeRTE**, the MIT fork of TinyMCE 6. `Editor` loads
-`assets.editor-js` before the engine, exactly like `assets.ckeditor-js`.
+`driver: "auto"` and `driver: "hugerte"` name the same driver: **HugeRTE**, the
+MIT fork of TinyMCE 6. `Editor` loads `assets.editor-js` before the engine.
 
 ```php
 [
@@ -219,7 +228,7 @@ What the driver maps:
 | Neutral option | HugeRTE |
 |---|---|
 | `mode` | `inline: true` + `target`, or a classic editor |
-| `allowed-content` | `valid_elements: '*[*]'` (no ACF equivalent, POC-proven) |
+| `config.valid_elements` / `invalid_elements` | forwarded as-is: the schema belongs to the consumer, the engine never translates it |
 | `preserve-empty` | `extended_valid_elements: 'span[*],i[*]'` |
 | `templates-json` | `templates: [{title, description, content}]` (the screenshot is CKEditor-only) |
 | `image-class` | added on `SetContent`, `ExecCommand` and in `GetContent` |
@@ -306,8 +315,8 @@ initializer — the menu is installed on `init`.
 
 ### Templates
 
-`templates-json` takes URLs of neutral lists — no `CKEDITOR.addTemplates()`, no
-asset root baked in:
+`templates-json` takes URLs of neutral lists — no per-library template script,
+no asset root baked in:
 
 ```json
 {
@@ -325,7 +334,7 @@ asset root baked in:
 ```
 
 - `imagesPath` is resolved against the file URL, `image` stays a file name
-  relative to it; a consumer never writes `window.SY_CKEDITOR_ROOT`;
+  relative to it; a consumer never bakes an asset root into its lists;
 - `name` defaults to the file name without `.json`;
 - every entry needs a `title` and a `content`, otherwise it is skipped;
 - the lists are fetched before the editor mounts (a template is configuration,
@@ -335,12 +344,12 @@ asset root baked in:
 
 `EditorAssets::templates()` returns the conventional root,
 `<web>/assets/wysiwyg/templates`, which `@sy install` copies with the other
-assets. The CKEditor driver maps each list to `CKEDITOR.addTemplates()`; the
-HugeRTE driver will map the same files to its `templates` option.
+assets. The lists are flattened to `{title, description, content}`: the
+screenshot (`image`) is not offered by the current editor and is dropped.
 
-## CKEditor backend
+## /editor backend
 
-The endpoints below are CKEditor-free since 2.0.0: no `<script>` callback, no
+The endpoints below are editor-free since 2.0.0: no `<script>` callback, no
 `CKEditorFuncNum` parameter, no `CkFile` trait (`FileManager` carries the code).
 
 `Sy\Bootstrap\Application\Editor` serves the `/editor` browse and upload
@@ -383,12 +392,12 @@ save. The renderer also passes the consumer translators to each component before
 rendering, so form labels and component strings follow the page language; it
 uses `addTranslators()` rather than `setVar()` to avoid source-slot collisions.
 
-`assets/js/plugins/sycomponent.js` masks the rendered component while editing.
-The engine passes the source slots through `config.syComponentSlots` and the
-trusted rendered HTML through `config.syRenderedComponents`; the widget injects
-the rendered HTML after CKEditor parsing (outside the ACF), so component inline
-styles are preserved, then restores the source slot on downcast. A save stores
-the source slot, not the rendered form.
+`syplugins.js` masks the rendered component while editing. The engine passes
+the source slots and the trusted rendered HTML in the `sy` object
+(`config.sy.slots`, `config.sy.rendered`); the plugin injects the rendered HTML
+after the editor parsed the content (outside the schema), so component inline
+styles are preserved, then restores the source slot on save. A save stores the
+source slot, not the rendered form.
 
 `Sy\Bootstrap\Wysiwyg\Lib\ComponentMeta` describes the allowlisted classes for
 the insertion dialog. `Config` exposes the result as `components.metadata`:
@@ -514,60 +523,18 @@ when available and falls back to the display language for guests.
 
 ### Translation and locked-widget plugins
 
-Two consumer plugins ship with the engine and are activated by listing them in
-`extra-plugins`; `assets.plugins` must point to the copied plugin directory:
+Both behaviours live in `syplugins.js`, described above: the `sytranslate`
+button edits `{"key"}` slots in place (POST `key`, `value` and `lang` to
+`translate-url`, refusal shown as a notification), and the lock machinery keeps
+`data-sylock` blocks and their attributes as the author wrote them. The plugin
+reads its payload from `config.sy` — the engine builds it from `translations`,
+`translate-url`, `translate-lang` and `translate-labels`, so an option that is
+not forwarded leaves the endpoint undefined and the POST never runs.
 
-- `assets/js/plugins/sytranslate.js` — inline translation widget for the CMS. It
-  keeps the `{"key"}` placeholder in the saved source and displays the current
-  value while editing. The toolbar button opens the dialog with no widget
-  binding, which inserts a new slot at the selection (the placeholder text is
-  what the data filter wraps into a widget, so the downcast is unchanged); a
-  double-click on an existing slot edits it instead. `config.translations`
-  holds the key → value map, `config.translateUrl` receives the POST (`key`,
-  `value`, and `lang` when
-  `config.translate-lang` is set, otherwise the server derives the language from
-  the request), and `config.translateLabels` overrides the dialog labels
-  (`language`, `key`, `value`, `add`). Labels resolve consumer config first,
-  then the plugin language pack (`lang/en.js`, `lang/fr.js`, selected by
-  `config.language`), then the built-in English defaults, so a consumer that
-  passes no labels still gets a localised dialog. A failed POST is reported
-  (`alert` + `console.error`) with the HTTP status and the `{message}` the
-  endpoint returned: the slot would otherwise look saved while the table stayed
-  empty. A consumer without `translate-url` warns once that the typed value is
-  display-only (the server translator resolves `{"key"}` at render time). The toolbar icon is the systemuicons
-  **translate** glyph (`https://www.systemuicons.com/images/icons/translate.svg`),
-  shipped locally as `sytranslate.svg` and normalised to 16×16 with the same
-  1.5 px stroke as the other plugin icons; `config.syTranslateIcon` overrides the
-  URL when a project must point at its own copy.
-- `assets/js/plugins/sywidget.js` — preserves `data-sylock` markup. With
-  `data-sylock="attributes"` the widget snapshots the element attributes into
-  `data-sylock-attributes` while editing and restores them on downcast, so the
-  editor cannot rewrite attributes the consumer owns (links, form actions). Any
-  other value freezes the block: its html and attributes are captured on upcast
-  and restored on downcast. A locked block also keeps its **markup**: the plugin
-  sets `data-cke-filter="off"` between the parser (`toHtml` priority 5) and the
-  ACF (priority 6), so elements outside `CKEDITOR.dtd` (`<sl-include>`, a web
-  component, any custom wrapper) are not unwrapped before the widget can
-  snapshot them — without it, a restricted `allowed-content` emptied the block.
-  `data-cke-filter` is an editing artefact, stripped on output. The engine never
-  interprets `data-sylock` itself.
-
-`translations`, `translate-url`, `translate-lang` and `translate-labels` are
-copied into `editor.config` by `buildConfig()` (a value the consumer already set
-in `config` wins): the plugin reads them from there, so an option that is not
-forwarded leaves the endpoint undefined and the POST never runs.
-
-Both plugins are registered through `CKEDITOR.plugins.addExternal` before the
-editor is created, whether or not the component feature is enabled: the guard is
-`assets.plugins`, and `extra-plugins` decides which files are requested.
-
-A loaded plugin must expose its button, so the engine appends `Sycomponent` and
-`Sytranslate` to the `insert` group when the consumer toolbar omits the item
-(`buildConfig`). An item already listed — in any group — is never duplicated, and
-a flat toolbar (`configType: 'array'`, e.g. `[['Bold']]`) is left untouched
-because it cannot host a group object. The consumer toolbar stays authoritative
-for placement; this only prevents an unreachable dialog when `extra-plugins`
-enables a plugin the toolbar forgot.
+HugeRTE loads the plugin through `external_plugins`, made absolute against the
+page: a relative URL would be resolved against the CDN `base_url`. The button
+of every feature the `sy` payload carries is registered by the plugin itself, so
+a consumer toolbar only has to name the item it wants to show.
 
 ### Adapter-loaded source (CMS)
 

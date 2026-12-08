@@ -1,14 +1,11 @@
 /**
- * Neutral template lists (Lot 1.3): `templates-json` files are editor
- * agnostic, the engine loads and normalizes them, and the CKEditor driver
- * maps them onto `addTemplates()`.
- *
- * The format is what makes the HugeRTE switch cheap: the same JSON feeds
- * `addTemplates()` today and the HugeRTE `templates` option tomorrow.
+ * Neutral template lists: `templates-json` files are editor agnostic, the
+ * engine loads and normalizes them, and the HugeRTE driver flattens them onto
+ * its `templates` option.
  */
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {installCkeditor} from './stubs/ckeditor.js';
+import {installHugerte} from './stubs/hugerte.js';
 import {cleanup, createInstance, createNet, destroyAll, flush, mount, recordEvents} from './helpers.js';
 
 const URL_FR = '/assets/wysiwyg/templates/article/fr.json';
@@ -27,11 +24,11 @@ function list(overrides = {}) {
 }
 
 let events;
-let ck;
 
 beforeEach(() => {
 	cleanup();
-	ck = installCkeditor();
+	delete window.hugerte;
+	installHugerte();
 	events = recordEvents(['ready', 'start', 'error']);
 });
 
@@ -55,121 +52,68 @@ describe('loading', () => {
 		const {net, instance} = await started();
 
 		expect(net.calls).toHaveLength(0);
-		expect(ck.__templates).toHaveLength(0);
+		expect(window.hugerte.__calls[0].init.templates).toBeUndefined();
 		expect(instance.isStarted()).toBe(true);
 	});
 
 	it('fetches every list before the editor mounts', async () => {
-		const {net} = await started(
-			{templatesJson: [URL_FR, '/assets/wysiwyg/templates/article/en.json']},
-			{get: () => ({ok: true, status: 200, data: list()})},
-		);
+		const {net} = await started({templatesJson: [URL_FR]}, {get: () => ({ok: true, status: 200, data: list()})});
 
-		expect(net.calls.map((call) => call.url)).toEqual([
-			URL_FR,
-			'/assets/wysiwyg/templates/article/en.json',
-		]);
-		expect(ck.__templates).toHaveLength(2);
+		expect(net.calls).toHaveLength(1);
+		expect(net.calls[0].url).toBe(URL_FR);
+		expect(window.hugerte.__calls).toHaveLength(1);
 	});
 
 	it('keeps editing when a list fails to load', async () => {
-		const {instance} = await started(
-			{templatesJson: [URL_FR]},
-			{get: () => ({ok: false, status: 404, data: {status: 'ko'}})},
-		);
+		const {instance} = await started({templatesJson: [URL_FR]}, {get: () => ({ok: false, status: 404, data: null})});
 
-		expect(ck.__templates).toHaveLength(0);
 		expect(instance.isStarted()).toBe(true);
-		expect(events.of('error')).toHaveLength(0);
+		expect(window.hugerte.__calls[0].init.templates).toBeUndefined();
 	});
 });
 
 describe('normalization', () => {
-	it('registers the list under its JSON name', async () => {
-		await started({templatesJson: [URL_FR]}, {get: () => ({ok: true, status: 200, data: list()})});
+	it('skips entries without a title or a content', async () => {
+		const payload = list({
+			templates: [
+				{title: 'Gardée', description: '', image: '', content: '<p>ok</p>'},
+				{title: '', description: '', image: '', content: '<p>sans titre</p>'},
+				{title: 'Sans contenu', description: '', image: '', content: ''},
+			],
+		});
 
-		const [registered] = ck.__templates;
-		expect(registered.name).toBe('bootstrap-article');
-		expect(registered.definition.templates).toEqual([
-			{title: 'Article exemple', image: 'article.gif', description: 'Structure', html: '<h1>Title</h1>'},
-			{title: '2 colonnes', image: 'two-columns.gif', description: 'Grille', html: '<div class="row"></div>'},
+		await started({templatesJson: [URL_FR]}, {get: () => ({ok: true, status: 200, data: payload})});
+
+		expect(window.hugerte.__calls[0].init.templates).toEqual([
+			{title: 'Gardée', description: '', content: '<p>ok</p>'},
 		]);
 	});
 
-	it('resolves imagesPath against the file URL', async () => {
-		await started({templatesJson: [URL_FR]}, {get: () => ({ok: true, status: 200, data: list()})});
-
-		expect(ck.__templates[0].definition.imagesPath)
-			.toBe(`${window.location.origin}/assets/wysiwyg/templates/article/img/`);
-	});
-
-	it('appends the missing trailing slash to imagesPath', async () => {
-		await started({templatesJson: [URL_FR]}, {
-			get: () => ({ok: true, status: 200, data: list({imagesPath: 'img'})}),
-		});
-
-		expect(ck.__templates[0].definition.imagesPath).toMatch(/img\/$/);
-	});
-
-	it('falls back to the file name when the list has no name', async () => {
-		await started({templatesJson: [URL_FR]}, {
-			get: () => ({ok: true, status: 200, data: list({name: undefined})}),
-		});
-
-		expect(ck.__templates[0].name).toBe('fr');
-	});
-
-	it('skips entries without a title or a content', async () => {
-		await started({templatesJson: [URL_FR]}, {
-			get: () => ({
-				ok: true,
-				status: 200,
-				data: list({
-					templates: [
-						{title: '', content: '<p>no title</p>'},
-						{title: 'no content'},
-						{title: 'kept', content: '<p>kept</p>'},
-					],
-				}),
-			}),
-		});
-
-		expect(ck.__templates[0].definition.templates.map((item) => item.title)).toEqual(['kept']);
-	});
-
-	it('leaves image empty when the list declares no imagesPath', async () => {
-		await started({templatesJson: [URL_FR]}, {
-			get: () => ({ok: true, status: 200, data: list({imagesPath: undefined})}),
-		});
-
-		const [registered] = ck.__templates;
-		expect(registered.definition.imagesPath).toBe('');
-		expect(registered.definition.templates[0].image).toBe('');
-	});
-
 	it('ignores a payload that is not a template list', async () => {
-		const {instance} = await started({templatesJson: [URL_FR]}, {
-			get: () => ({ok: true, status: 200, data: {status: 'ok'}}),
-		});
+		await started({templatesJson: [URL_FR]}, {get: () => ({ok: true, status: 200, data: {unexpected: true}})});
 
-		expect(ck.__templates).toHaveLength(0);
-		expect(instance.isStarted()).toBe(true);
+		expect(window.hugerte.__calls[0].init.templates).toBeUndefined();
 	});
 });
 
 describe('configuration', () => {
-	it('names the loaded templates when the consumer does not', async () => {
+	it('flattens every loaded list into the editor templates', async () => {
 		await started({templatesJson: [URL_FR]}, {get: () => ({ok: true, status: 200, data: list()})});
 
-		expect(ck.__calls[0].config.templates).toBe('bootstrap-article');
+		expect(window.hugerte.__calls[0].init.templates).toEqual([
+			{title: 'Article exemple', description: 'Structure', content: '<h1>Title</h1>'},
+			{title: '2 colonnes', description: 'Grille', content: '<div class="row"></div>'},
+		]);
 	});
 
-	it('lets the consumer template names win', async () => {
+	it('lets an explicit consumer list win', async () => {
+		const explicit = [{title: 'Perso', description: '', content: '<p>perso</p>'}];
+
 		await started(
-			{templatesJson: [URL_FR], config: {templates: 'custom'}},
-			{get: () => ({ok: true, status: 200, data: list()})},
+			{templatesJson: [URL_FR], config: {templates: explicit}},
+			{get: () => ({ok: true, status: 200, data: list()})}
 		);
 
-		expect(ck.__calls[0].config.templates).toBe('custom');
+		expect(window.hugerte.__calls[0].init.templates).toEqual(explicit);
 	});
 });

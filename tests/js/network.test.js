@@ -13,7 +13,6 @@ let fake;
 
 beforeEach(() => {
 	cleanup();
-	delete window.CKEDITOR;
 	fake = createFakeDriver();
 });
 

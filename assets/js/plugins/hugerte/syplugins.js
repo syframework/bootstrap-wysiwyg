@@ -1947,9 +1947,8 @@
 	 * Toolbar icons
 	 *
 	 * HugeRTE has no icon file convention: `addIcon()` takes the SVG markup.
-	 * The two paths below mirror `assets/js/plugins/sycomponent.svg` and
-	 * `sytranslate.svg` (still used by the CKEditor plugins), drawn in
-	 * `currentColor` so the button follows hover and disabled states.
+	 * Both paths are drawn in `currentColor` so the button follows hover and
+	 * disabled states.
 	 * ------------------------------------------------------------------ */
 
 	var ICONS = {

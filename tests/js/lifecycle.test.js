@@ -15,7 +15,6 @@ let fake;
 
 beforeEach(() => {
 	cleanup();
-	delete window.CKEDITOR;
 	fake = createFakeDriver();
 	events = recordEvents(['ready', 'start', 'change', 'save', 'saved', 'error', 'stopped', 'destroyed']);
 });

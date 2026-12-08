@@ -53,7 +53,6 @@ function load(html) {
 
 beforeEach(() => {
 	document.body.innerHTML = '';
-	delete window.CKEDITOR;
 	delete window.hugerte;
 });
 
