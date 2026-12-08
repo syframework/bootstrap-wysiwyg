@@ -5,6 +5,10 @@ use PHPUnit\Framework\TestCase;
 use Sy\Bootstrap\Application\Editor\TemplatePreview;
 use Sy\Test\Fixtures\PreviewComponent;
 
+// The trait default reads the page language from the application container;
+// the package ships no `Project\` class, so the test brings its own double.
+require_once __DIR__ . '/../../Fixtures/ProjectContainer.php';
+
 /**
  * Consumer used as the subject: it records the response instead of writing it
  * and keeps the two consumer hooks at their test values.
@@ -40,6 +44,24 @@ class TemplatePreviewEndpoint extends \Sy\Bootstrap\Component\Api {
 
 	public function root() {
 		return $this->templatePreviewRoot();
+	}
+
+}
+
+/**
+ * Consumer that keeps the language default: no hook, so the preview language
+ * comes from the dialog when it names one and from the page otherwise.
+ */
+class TemplatePreviewLanguageEndpoint extends \Sy\Bootstrap\Component\Api {
+
+	use TemplatePreview;
+
+	public function security() {}
+
+	public function response($code, $data = null) {}
+
+	public function language() {
+		return $this->templatePreviewLanguage();
 	}
 
 }
@@ -197,6 +219,50 @@ class TemplatePreviewTest extends TestCase {
 
 		$this->assertSame(400, $endpoint->code);
 		$this->assertSame('Unknown template list', $endpoint->data['message']);
+	}
+
+	/**
+	 * Without a document root there is no file to resolve, so no list can be
+	 * accepted: the endpoint answers a request error instead of reading a path
+	 * it cannot contain.
+	 */
+	public function testRefusesEveryListWithoutADocumentRoot() {
+		$this->writeList('neutral.json', [['content' => '<p>hello</p>']]);
+		$_POST = ['list' => $this->url(), 'index' => '0'];
+		unset($_SERVER['DOCUMENT_ROOT']);
+
+		$endpoint = $this->endpoint();
+		$endpoint->templatePreviewAction();
+
+		$this->assertSame(400, $endpoint->code);
+		$this->assertSame('Unknown template list', $endpoint->data['message']);
+	}
+
+	/**
+	 * The dialog names the language of the preview; a value it cannot use — or
+	 * no value at all — falls back to the page language, which is the service
+	 * value.
+	 */
+	public function testLanguageComesFromTheDialogThenFromThePage() {
+		$container = \Project\Service\Container::getInstance();
+		$container->lang = new class {
+
+			public function getLang() {
+				return 'de';
+			}
+
+		};
+
+		$endpoint = new TemplatePreviewLanguageEndpoint();
+
+		$_POST = ['lang' => 'EN'];
+		$this->assertSame('en', $endpoint->language());
+		$_POST = ['lang' => 'pt_BR'];
+		$this->assertSame('pt-br', $endpoint->language());
+		$_POST = ['lang' => 'x1'];
+		$this->assertSame('de', $endpoint->language());
+		$_POST = [];
+		$this->assertSame('de', $endpoint->language());
 	}
 
 	public function testRefusesAnUnknownIndex() {

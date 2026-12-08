@@ -331,9 +331,11 @@ html[data-bs-theme="dark"]{--sy-insert-ink:236,239,243;--sy-insert-surface:30,41
 content document *is* the page, so the palette follows the theme with no code
 at all — a switch applies immediately. A classic editor and the CMS edit in
 their own iframe, where the attribute does not exist: `insertStyle()` copies it
-into the content document, and refreshes it on `SetContent`, so a frame opened
-on a dark page is dark too. A project that themes its page another way simply
-overrides the four variables in its own stylesheet.
+into the content document, `installInsertLine()` watches the host attribute so a
+live switch reaches the frame, and `SetContent` refreshes it after a reload. A
+frame opened on a dark page is dark, and turning the page dark turns the frame
+dark too. A project that themes its page another way simply overrides the four
+variables in its own stylesheet.
 
 ### Templates
 

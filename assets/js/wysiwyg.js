@@ -773,11 +773,16 @@
 			}
 
 			// Neutral template lists are already in HugeRTE's shape; only the
-			// screenshot is CKEditor-only.
-			var templatesFromLists = false;
+			// screenshot is CKEditor-only. One pass builds both shapes: the
+			// plain entries HugeRTE's own `templates` option expects, and the
+			// same entries with their origin (`list`, `index`) for the rendered
+			// preview of the sy dialog.
+			var templateEntries = null;
 			if (config.templates === undefined && context.templates.length > 0) {
-				config.templates = flattenTemplates(context.templates);
-				templatesFromLists = true;
+				templateEntries = flattenTemplates(context.templates, true);
+				config.templates = templateEntries.map(function (entry) {
+					return {title: entry.title, description: entry.description, content: entry.content};
+				});
 			}
 
 			// The `sy*` features ship as one HugeRTE plugin (Lot 3): the
@@ -794,13 +799,11 @@
 					// rely on `options.get('templates')`.
 					// A consumer that sets its own `config.templates` keeps the last
 					// word, as before; the neutral lists carry their origin so the
-					// dialog can ask for a rendered preview.
-					// The lists the engine read keep their origin (`list`,
-					// `index`) for the rendered preview; a consumer list that
-					// came through `config.templates` has none, and the dialog
-					// then shows the raw snippet.
-					templates: templatesFromLists
-						? flattenTemplates(context.templates, true)
+					// dialog can ask for a rendered preview. A consumer list that
+					// came through `config.templates` has none, and the dialog then
+					// shows the raw snippet.
+					templates: templateEntries !== null
+						? templateEntries
 						: (config.templates === undefined ? null : clone(config.templates)),
 					previewUrl: options.templatesPreviewUrl,
 					components: clone(options.components),

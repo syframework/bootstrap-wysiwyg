@@ -59,7 +59,7 @@ trait TemplatePreview {
 			return $this->requestError(['message' => 'Unknown template list']);
 		}
 
-		$content = $this->templatePreviewContent($file, (int) $index);
+		$content = $this->templatePreviewContent($file, (int)$index);
 		if ($content === null) {
 			return $this->requestError(['message' => 'Unknown template']);
 		}
@@ -95,7 +95,7 @@ trait TemplatePreview {
 	 * root. A consumer that stores its lists elsewhere overrides
 	 * `templatePreviewRoot()`.
 	 *
-	 * @param string $list
+	 * @param  string $list
 	 * @return string|null
 	 */
 	protected function templatePreviewFile(string $list): ?string {
@@ -106,7 +106,7 @@ trait TemplatePreview {
 		if (strpos($path, $prefix . '/') !== 0) return null;
 		if (strtolower(pathinfo($path, PATHINFO_EXTENSION)) !== 'json') return null;
 
-		$documentRoot = rtrim((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''), '/');
+		$documentRoot = rtrim((string)($_SERVER['DOCUMENT_ROOT'] ?? ''), '/');
 		if ($documentRoot === '') return null;
 
 		$realRoot = realpath($documentRoot . $prefix);
@@ -120,8 +120,8 @@ trait TemplatePreview {
 	/**
 	 * Content of one entry of a neutral list, or null when it does not exist.
 	 *
-	 * @param string $file
-	 * @param int    $index
+	 * @param  string $file
+	 * @param  int    $index
 	 * @return string|null
 	 */
 	protected function templatePreviewContent(string $file, int $index): ?string {
@@ -141,9 +141,9 @@ trait TemplatePreview {
 	/**
 	 * Render the snippet: translations, then components, then their assets.
 	 *
-	 * @param string            $content
-	 * @param array             $allowlist
-	 * @param WebComponent      $container Collects the CSS/JS of the components
+	 * @param  string            $content
+	 * @param  array             $allowlist
+	 * @param  WebComponent      $container Collects the CSS/JS of the components
 	 * @return string
 	 */
 	protected function templatePreviewRender(string $content, array $allowlist, WebComponent $container): string {
@@ -160,7 +160,7 @@ trait TemplatePreview {
 	 * component is therefore the exact page behaviour, unresolved markers
 	 * included (`{"Unknown"}` prints its key).
 	 *
-	 * @param string $content
+	 * @param  string $content
 	 * @return string
 	 */
 	protected function templatePreviewTranslate(string $content): string {
@@ -170,13 +170,13 @@ trait TemplatePreview {
 		$component->setTemplateContent($content);
 		$component->addTranslators($this->getTranslators());
 
-		return (string) $component;
+		return (string)$component;
 	}
 
 	/**
 	 * CSS links collected from the rendered components, ready for the iframe.
 	 *
-	 * @param WebComponent $container
+	 * @param  WebComponent $container
 	 * @return string[]
 	 */
 	protected function templatePreviewCss(WebComponent $container): array {
@@ -208,8 +208,11 @@ trait TemplatePreview {
 	 */
 	protected function templatePreviewLanguage(): string {
 		$lang = $this->post('lang');
-		if (is_string($lang) && preg_match('/^[a-z]{2}(?:[-_][A-Za-z]{2,4})?$/', $lang) === 1) {
-			return strtolower(str_replace('_', '-', $lang));
+		// Normalized before it is validated: the dialog sends `fr` today, but a
+		// consumer may forward `FR` or `pt_BR`, which are the same language.
+		if (is_string($lang) && $lang !== '') {
+			$lang = strtolower(str_replace('_', '-', $lang));
+			if (preg_match('/^[a-z]{2}(?:-[a-z]{2,4})?$/', $lang) === 1) return $lang;
 		}
 
 		$service = \Project\Service\Container::getInstance();
@@ -222,7 +225,7 @@ trait TemplatePreview {
 	 * Same hook shape as `Render::renderTranslators()`: the default is the page
 	 * translator, which is what a neutral list interpolates.
 	 *
-	 * @param string $lang
+	 * @param  string $lang
 	 * @return string[]
 	 */
 	protected function templatePreviewTranslators(string $lang): array {
