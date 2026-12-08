@@ -113,6 +113,9 @@ class Config {
 			// Extra classes offered in the image dialog, on top of
 			// `image-class` (always applied): `[{title, class}]`.
 			'imageClasses'    => self::imageClasses($raw),
+			// Classes offered in the link dialog (`[{title, class}]`), on the
+			// same pattern as the image ones, without a mandatory class.
+			'linkClasses'     => self::linkClasses($raw),
 			'blocksIndent'    => self::bool($raw, 'blocks-indent', false),
 			// Insertion affordances: the selected block is framed and gets a
 			// "+" on each edge, plus one level up (ex-CKEditor magicline, ex
@@ -167,6 +170,37 @@ class Config {
 			$class = $entry['class'] ?? '';
 			if (!is_string($class)) {
 				throw new InvalidArgumentException('image-classes: "class" must be a string');
+			}
+			$out[] = ['title' => trim($entry['title']), 'class' => trim($class)];
+		}
+		return $out;
+	}
+
+	/**
+	 * `link-classes`: classes offered in the link dialog.
+	 *
+	 * Shape: `[['title' => 'Bouton', 'class' => 'btn btn-primary'], ...]`.
+	 * Unlike `image-classes`, no class is mandatory: an entry with an empty
+	 * `class` removes the attribute, which is how a link goes back to a
+	 * plain one.
+	 *
+	 * @param array $raw
+	 * @return array<int, array{title: string, class: string}>
+	 */
+	private static function linkClasses(array $raw) {
+		$entries = $raw['link-classes'] ?? [];
+		if ($entries === [] || $entries === null) return [];
+		if (!is_array($entries) || array_is_list($entries) === false) {
+			throw new InvalidArgumentException('link-classes must be a list of {title, class} entries');
+		}
+		$out = [];
+		foreach ($entries as $entry) {
+			if (!is_array($entry) || !isset($entry['title']) || !is_string($entry['title']) || trim($entry['title']) === '') {
+				throw new InvalidArgumentException('link-classes: every entry needs a non empty "title"');
+			}
+			$class = $entry['class'] ?? '';
+			if (!is_string($class)) {
+				throw new InvalidArgumentException('link-classes: "class" must be a string');
 			}
 			$out[] = ['title' => trim($entry['title']), 'class' => trim($class)];
 		}

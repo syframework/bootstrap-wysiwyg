@@ -113,6 +113,29 @@ class ConfigTest extends TestCase {
 		Config::resolve($this->options(['image-classes' => [['class' => 'rounded']]]));
 	}
 
+	/** `link-classes`: classes offered in the link dialog. */
+	public function testLinkClassesOption() {
+		$this->assertSame([], Config::resolve($this->options([]))->toArray()['linkClasses']);
+
+		$config = Config::resolve($this->options([
+			'link-classes' => [
+				['title' => 'Aucune'],
+				['title' => 'Bouton', 'class' => ' btn btn-primary '],
+			],
+		]))->toArray();
+
+		$this->assertSame([
+			['title' => 'Aucune', 'class' => ''],
+			['title' => 'Bouton', 'class' => 'btn btn-primary'],
+		], $config['linkClasses']);
+	}
+
+	public function testLinkClassesRejectsAnEntryWithoutTitle() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('link-classes');
+		Config::resolve($this->options(['link-classes' => [['class' => 'btn']]]));
+	}
+
 	/** `spacing`: the utilities the `syspacing` dialog offers. */
 	public function testSpacingOption() {
 		$this->assertNull(Config::resolve($this->options([]))->toArray()['spacing']);

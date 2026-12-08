@@ -80,6 +80,8 @@
 		imageClass: '',
 		imageStripStyle: false,
 		imageClasses: [],
+		// Classes offered in the link dialog (`[{title, class}]`).
+		linkClasses: [],
 		blocksIndent: false,
 		insertLine: false,
 		toolbarMode: null,
@@ -1171,6 +1173,14 @@
 				config.image_class_list = options.imageClasses.map(function (entry) {
 					var extra = String(entry.class || '').split(/\s+/).filter(Boolean);
 					return {title: entry.title, value: base.concat(extra).join(' ')};
+				});
+			}
+
+			// Link dialog: no mandatory class here, an empty entry is how a
+			// link goes back to a plain one.
+			if (config.link_class_list === undefined && options.linkClasses.length > 0) {
+				config.link_class_list = options.linkClasses.map(function (entry) {
+					return {title: entry.title, value: String(entry.class || '')};
 				});
 			}
 

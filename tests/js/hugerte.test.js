@@ -279,6 +279,34 @@ describe('sy plugins (Lot 3)', () => {
 		expect(hugerte.__calls[0].init.image_class_list).toEqual([{title: 'Perso', value: 'perso'}]);
 	});
 
+	it('builds the link class list from the neutral option', async () => {
+		const {instance} = start({
+			linkClasses: [
+				{title: 'Aucune', class: ''},
+				{title: 'Bouton', class: 'btn btn-primary'},
+			],
+		});
+		await instance.start();
+		await flush();
+
+		// No mandatory class: an empty entry strips the attribute.
+		expect(hugerte.__calls[0].init.link_class_list).toEqual([
+			{title: 'Aucune', value: ''},
+			{title: 'Bouton', value: 'btn btn-primary'},
+		]);
+	});
+
+	it('never overrides an explicit link_class_list', async () => {
+		const {instance} = start({
+			linkClasses: [{title: 'Bouton', class: 'btn btn-primary'}],
+			config: {link_class_list: [{title: 'Perso', value: 'perso'}]},
+		});
+		await instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.link_class_list).toEqual([{title: 'Perso', value: 'perso'}]);
+	});
+
 	it('names the contexts the theme should show, ours included', async () => {
 		const {instance} = start({
 			spacing: {scales: ['0', '1'], groups: [{title: 'Marge', prefix: 'm'}]},

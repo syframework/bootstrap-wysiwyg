@@ -42,6 +42,22 @@ final class Bootstrap5 {
 	];
 
 	/**
+	 * `link-classes`: classes offered in the link dialog.
+	 *
+	 * Same shape as `image-classes`, without a mandatory class: a link does
+	 * not need one. The first entry (empty) removes the class.
+	 *
+	 * @var array<int, array{title: string, class: string}>
+	 */
+	public const LINK_CLASSES = [
+		['title' => 'Aucune', 'class' => ''],
+		['title' => 'Bouton', 'class' => 'btn btn-primary'],
+		['title' => 'Bouton secondaire', 'class' => 'btn btn-secondary'],
+		['title' => 'Bouton contour', 'class' => 'btn btn-outline-primary'],
+		['title' => 'Bouton discret', 'class' => 'btn btn-link'],
+	];
+
+	/**
 	 * `spacing` scales: the value appended to a prefix (`mt-3`, `p-0`).
 	 *
 	 * Bootstrap 5 stops at 5; a project with a custom scale passes its own.
