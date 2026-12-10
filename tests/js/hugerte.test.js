@@ -442,6 +442,18 @@ describe('sy plugins (Lot 3)', () => {
 		expect(hugerte.__calls[1].init.skin).toBeUndefined();
 	});
 
+	it('keeps the light skin where the browser cannot answer', async () => {
+		// No `matchMedia` at all — an old browser, some embedded webviews. The
+		// guard has to answer `false`, not throw on a missing method: a throw
+		// here leaves the editor unmounted.
+		vi.stubGlobal('matchMedia', undefined);
+		const auto = start({theme: 'auto'});
+		await auto.instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.skin).toBeUndefined();
+	});
+
 	it('hands the session token to the plugin', async () => {
 		// The translation endpoints compare it on write, like the save path:
 		// a plugin that posts without a token is the one write that would not.
