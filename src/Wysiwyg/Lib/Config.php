@@ -139,6 +139,9 @@ class Config {
 			'translateLanguages' => self::translateLanguages($raw, 'translate-languages'),
 			'translateUrl'    => self::nullableString($raw, 'translate-url'),
 			'translateLang'   => self::nullableString($raw, 'translate-lang'),
+			// Only an endpoint that reads `value === ''` as a removal offers the
+			// Delete button: the CMS endpoint upserts it as an empty translation.
+			'translateDelete' => self::bool($raw, 'translate-delete', false),
 			'translateLabels' => self::scalarMap($raw, 'translate-labels'),
 			'guardUnload'     => self::bool($raw, 'guard-unload', true),
 			'autosave'        => self::autosave($raw),
