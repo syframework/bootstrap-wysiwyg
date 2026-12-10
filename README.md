@@ -129,6 +129,7 @@ start/stop buttons without creating a second editor.
 | `csrf` / `csrf-url` / `csrf-refresh` | string / string / int | `null` / `null` / `0` | token handling |
 | `upload.{image,file}.{browse,upload,mode,window}` | — | `ajax`, 400×400 | upload dialog mapping |
 | `config` | array | `[]` | raw HugeRTE init options, forwarded untouched (`valid_elements`, `plugins`, `toolbar`, `style_formats`, …) |
+| `theme` | `light\|dark\|auto` | `light` | UI theme of the editor chrome: the driver maps it onto HugeRTE's `skin` (`oxide` / `oxide-dark`) at init; `auto` follows the system preference in the browser; a `skin` set in `config` keeps the last word |
 | `preserve-empty` | string[] | `['span','i']` | tags HugeRTE would drop when empty, declared through `extended_valid_elements` |
 | `normalize-empty-blocks` | bool | `true` | drop empty `<p>` from the payload |
 | `templates-json` | string[] | `[]` | neutral template lists, loaded by the engine before the editor mounts (see §Templates); `{LANG}` is substituted by PHP |

@@ -978,12 +978,6 @@
 	 */
 	var DRIVERS = {hugerte: hugerteDriver};
 
-	/**
-	 * Resolve the driver: `dependencies.driver` (an object, or a registered
-	 * name) wins over the `driver` option, `"auto"` picks the first available
-	 * one. Tests inject a fake one; an unknown or unavailable name is an error,
-	 * never a silent fallback.
-	 */
 	/** System preference, `false` where the browser cannot answer. */
 	function prefersDark() {
 		if (typeof global.matchMedia !== 'function') return false;
@@ -991,6 +985,12 @@
 		return !!(query && query.matches);
 	}
 
+	/**
+	 * Resolve the driver: `dependencies.driver` (an object, or a registered
+	 * name) wins over the `driver` option, `"auto"` picks the first available
+	 * one. Tests inject a fake one; an unknown or unavailable name is an error,
+	 * never a silent fallback.
+	 */
 	function resolveDriver(requested) {
 		if (requested && typeof requested === 'object' && typeof requested.mount === 'function') return requested;
 		if (typeof requested === 'string' && requested !== '' && requested !== 'auto') {
