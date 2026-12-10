@@ -248,6 +248,20 @@ class ConfigTest extends TestCase {
 		]));
 	}
 
+	/** `theme`: UI theme of the editor chrome, light by default. */
+	public function testTheme() {
+		$default = Config::resolve($this->options([]))->toArray();
+		$this->assertSame('light', $default['theme']);
+
+		foreach (['dark', 'auto'] as $theme) {
+			$this->assertSame($theme, Config::resolve($this->options(['theme' => $theme]))->toArray()['theme']);
+		}
+
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('theme');
+		Config::resolve($this->options(['theme' => 'sepia']));
+	}
+
 	/** `toolbar-mode`: HugeRTE `toolbar_mode`, null when the consumer is silent. */
 	public function testToolbarModeOption() {
 		$this->assertNull(Config::resolve($this->options([]))->toArray()['toolbarMode']);

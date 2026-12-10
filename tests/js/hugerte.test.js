@@ -405,6 +405,43 @@ describe('sy plugins (Lot 3)', () => {
 		expect(hugerte.__calls[1].init.sy.translateDelete).toBe(false);
 	});
 
+	it('maps the theme onto the HugeRTE skin', async () => {
+		// HugeRTE reads `skin` once, at init: the theme has to be known when the
+		// config is built, which is what `sy/project` resolves server side.
+		const dark = start({theme: 'dark'});
+		await dark.instance.start();
+		await flush();
+
+		const light = start({theme: 'light'});
+		await light.instance.start();
+		await flush();
+
+		const consumer = start({theme: 'dark', config: {skin: 'mine'}});
+		await consumer.instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.skin).toBe('oxide-dark');
+		// Light is HugeRTE's own default: the engine writes nothing.
+		expect(hugerte.__calls[1].init.skin).toBeUndefined();
+		// A consumer skin keeps the last word.
+		expect(hugerte.__calls[2].init.skin).toBe('mine');
+	});
+
+	it('resolves the auto theme from the system preference', async () => {
+		vi.stubGlobal('matchMedia', (query) => ({matches: true, media: query}));
+		const dark = start({theme: 'auto'});
+		await dark.instance.start();
+		await flush();
+
+		vi.stubGlobal('matchMedia', (query) => ({matches: false, media: query}));
+		const light = start({theme: 'auto'});
+		await light.instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.skin).toBe('oxide-dark');
+		expect(hugerte.__calls[1].init.skin).toBeUndefined();
+	});
+
 	it('hands the session token to the plugin', async () => {
 		// The translation endpoints compare it on write, like the save path:
 		// a plugin that posts without a token is the one write that would not.
