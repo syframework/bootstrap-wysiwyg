@@ -824,6 +824,14 @@
 					translateUrl: options.translateUrl,
 					translateLang: options.translateLang,
 					translateDelete: options.translateDelete,
+					// The token the save path already carries: the translation
+					// endpoints are writes too, and a plugin that posts without
+					// one would be the only write in the CMS that does
+					// (`Api\Content` compares it). It is a snapshot — the save
+					// path refreshes its own — so the plugin adopts the fresh
+					// token an endpoint returns with a `status: ko` answer,
+					// which turns a stale token into a retry.
+					csrf: typeof options.csrf === 'string' ? options.csrf : '',
 					labels: clone(options.translateLabels)
 				};
 				var url = syPluginsUrl(options);
