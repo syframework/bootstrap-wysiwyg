@@ -371,6 +371,38 @@ describe('sy plugins (Lot 3)', () => {
 		expect(init.plugins).toBe('lists link syplugins');
 	});
 
+	it('forwards every language of the translation dialog', async () => {
+		// What `Place\EditorConfig` ships: the whole map, and the languages
+		// `LANGS` names. Nested data keys must survive the option merge.
+		const byLang = {fr: {hello: 'bonjour'}, en: {hello: 'hello'}};
+		const languages = [{code: 'fr', name: 'Français'}, {code: 'es', name: 'Español'}];
+		const {instance} = start({
+			translateUrl: '/editor/place/translate?id=7',
+			translationsByLang: byLang,
+			translateLanguages: languages,
+			config: {toolbar: 'bold'},
+		});
+
+		await instance.start();
+		await flush();
+
+		const init = hugerte.__calls[0].init;
+		expect(init.sy.translationsByLang).toEqual(byLang);
+		expect(init.sy.translateLanguages).toEqual(languages);
+	});
+
+	it('defaults the multi-language options to empty', async () => {
+		// A consumer that names no language keeps the single `value` field.
+		const {instance} = start({translateUrl: '/editor/place/translate?id=7', config: {toolbar: 'bold'}});
+
+		await instance.start();
+		await flush();
+
+		const init = hugerte.__calls[0].init;
+		expect(init.sy.translationsByLang).toEqual({});
+		expect(init.sy.translateLanguages).toEqual([]);
+	});
+
 	it('keeps a consumer external_plugins entry', async () => {
 		const {instance} = start({
 			components: {enabled: true},

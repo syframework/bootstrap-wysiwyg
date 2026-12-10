@@ -613,6 +613,74 @@ class ConfigTest extends TestCase {
 		$this->assertSame(['language' => 'Langue', 'key' => 'Clé'], $config['translateLabels']);
 	}
 
+	public function testMultiLanguageTranslationOptions() {
+		$config = Config::resolve($this->options([
+			'assets' => [
+				'engine'    => '/assets/js/wysiwyg.js',
+				'editor-js' => '/hugerte.min.js',
+			],
+			'translate-url'       => '/editor/place/translate?id=7',
+			'translate-lang'      => 'fr',
+			'translate-values'    => [
+				'fr' => ['hello' => 'bonjour'],
+				'en' => ['hello' => 'hello'],
+			],
+			'translate-languages' => [
+				['code' => 'fr', 'name' => 'Français'],
+				['code' => 'en'],
+			],
+		]))->toArray();
+
+		$this->assertSame([
+			'fr' => ['hello' => 'bonjour'],
+			'en' => ['hello' => 'hello'],
+		], $config['translationsByLang']);
+		// A missing name falls back to the code: the engine knows no LANGS.
+		$this->assertSame([
+			['code' => 'fr', 'name' => 'Français'],
+			['code' => 'en', 'name' => 'en'],
+		], $config['translateLanguages']);
+	}
+
+	public function testMultiLanguageTranslationOptionsDefaultToEmpty() {
+		$config = Config::resolve($this->options([
+			'assets' => [
+				'engine'    => '/assets/js/wysiwyg.js',
+				'editor-js' => '/hugerte.min.js',
+			],
+		]))->toArray();
+
+		// Empty keeps the single `value` field of a mono-language consumer.
+		$this->assertSame([], $config['translationsByLang']);
+		$this->assertSame([], $config['translateLanguages']);
+	}
+
+	public function testTranslationValuesRefusesANonLanguageKey() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('translate-values keys must be language codes');
+
+		Config::resolve($this->options([
+			'assets' => [
+				'engine'    => '/assets/js/wysiwyg.js',
+				'editor-js' => '/hugerte.min.js',
+			],
+			'translate-values' => ['Français' => ['hello' => 'bonjour']],
+		]));
+	}
+
+	public function testTranslateLanguagesRefusesAMap() {
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('translate-languages must be a list');
+
+		Config::resolve($this->options([
+			'assets' => [
+				'engine'    => '/assets/js/wysiwyg.js',
+				'editor-js' => '/hugerte.min.js',
+			],
+			'translate-languages' => ['fr' => ['code' => 'fr']],
+		]));
+	}
+
 	public function testTranslateLangDefaultsToNull() {
 		$config = Config::resolve($this->options([
 			'assets' => [

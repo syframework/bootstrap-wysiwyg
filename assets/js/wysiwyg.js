@@ -91,6 +91,10 @@
 			strict: false
 		},
 		translations: {},
+		// Every language the translation dialog edits at once: a map
+		// `{lang: {key: value}}`, and the `[{code, name}]` selector offers.
+		translationsByLang: {},
+		translateLanguages: [],
 		translateUrl: null,
 		translateLang: null,
 		translateLabels: {},
@@ -141,6 +145,8 @@
 		loadData: true,
 		saveData: true,
 		translations: true,
+		// `{lang: {key: value}}`: two levels of data keys, never options.
+		translationsByLang: true,
 		translateLabels: true
 	};
 
@@ -810,6 +816,8 @@
 					slots: clone(context.componentSlots),
 					rendered: clone(context.renderedComponents),
 					translations: clone(options.translations),
+					translationsByLang: clone(options.translationsByLang),
+					translateLanguages: clone(options.translateLanguages),
 					spacing: options.spacing === null || options.spacing === undefined ? null : clone(options.spacing),
 					translateUrl: options.translateUrl,
 					translateLang: options.translateLang,

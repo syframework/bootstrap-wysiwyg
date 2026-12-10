@@ -22,6 +22,36 @@ const EDITOR_ICONS = {
  *
  * @returns {{calls: Array, instances: Object, init: Function, __reset: Function}}
  */
+/** Button types the silver theme accepts, and the styles a custom one takes. */
+const DIALOG_BUTTON_TYPES = ['cancel', 'submit', 'custom'];
+const DIALOG_BUTTON_STYLES = ['primary', 'secondary'];
+
+/**
+ * Reject a dialog spec HugeRTE would refuse at runtime.
+ *
+ * Mirrors the theme's schema for the parts the plugins use: a custom button
+ * needs a name and a `buttonType` among the two accepted styles (`normal`
+ * throws in the browser, and only there).
+ */
+function validateDialog(spec) {
+	if (!spec || typeof spec !== 'object') throw new Error('dialog spec must be an object');
+	if (!Array.isArray(spec.buttons)) return;
+	spec.buttons.forEach((button, index) => {
+		if (!button || typeof button !== 'object') throw new Error('dialog button ' + index + ' must be an object');
+		if (!DIALOG_BUTTON_TYPES.includes(button.type)) {
+			throw new Error('Unsupported dialog button type: ' + JSON.stringify(button.type));
+		}
+		if (button.type !== 'custom') return;
+		if (typeof button.name !== 'string' || button.name === '') {
+			throw new Error('custom dialog button ' + index + ' has no name');
+		}
+		if (button.buttonType !== undefined && !DIALOG_BUTTON_STYLES.includes(button.buttonType)) {
+			throw new Error('Unsupported buttonType: ' + JSON.stringify(button.buttonType)
+				+ ', choose one of ' + DIALOG_BUTTON_STYLES.join(', '));
+		}
+	});
+}
+
 export function installHugerte(options = {}) {
 	const withIcons = options.icons !== false;
 	const calls = [];
@@ -111,6 +141,11 @@ export function installHugerte(options = {}) {
 
 			windowManager: {
 				open(spec) {
+					// HugeRTE validates the spec and throws in the browser, where no
+					// test would see it: `buttonType: 'normal'` shipped once because
+					// the stub accepted anything. The checks below are the ones the
+					// theme enforces on the fields we use.
+					validateDialog(spec);
 					editor.dialogs.push(spec);
 					return spec;
 				},
