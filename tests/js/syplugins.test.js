@@ -334,7 +334,8 @@ describe('translations', () => {
 
 		editor.buttons.sytranslate.onAction();
 		const dialog = editor.dialogs[0];
-		expect(dialog.initialData).toEqual({key: '', value: ''});
+		// The dictionary has one entry, so the dialog opens with the picker.
+		expect(dialog.initialData).toEqual({key: '', value: '', search: '', translation: ''});
 
 		dialog.onSubmit({
 			getData: () => ({key: 'farewell', value: 'Au revoir'}),
@@ -365,7 +366,12 @@ describe('translations', () => {
 
 		editor.buttons.sytranslate.onAction();
 		const dialog = editor.dialogs[0];
-		expect(dialog.initialData).toEqual({key: 'greeting', value: 'Bonjour'});
+		expect(dialog.initialData).toEqual({value: 'Bonjour'});
+		// No picker when editing, and no key field either: renaming the key here
+		// would orphan the stored row, so it is shown, not edited.
+		expect(dialog.body.items.filter((item) => !!item.name).map((item) => item.name)).toEqual(['value']);
+		expect(dialog.body.items[0].type).toBe('htmlpanel');
+		expect(dialog.body.items[0].html).toContain('greeting');
 
 		dialog.onSubmit({getData: () => ({key: 'greeting', value: 'Salut'}), close: vi.fn()});
 		await Promise.resolve();
@@ -411,7 +417,553 @@ describe('translations', () => {
 		editor.fire('dblclick', {target: span, preventDefault() {}});
 
 		expect(editor.dialogs).toHaveLength(1);
-		expect(editor.dialogs[0].initialData).toEqual({key: 'greeting', value: 'Bonjour'});
+		// Editing one slot: the value of the page language, key read-only.
+		expect(editor.dialogs[0].initialData).toEqual({value: 'Bonjour'});
+	});
+
+	it('lists the stored translations and prefills the fields from one', async () => {
+		await boot({...sy, translations: {greeting: 'Bonjour', farewell: 'Au revoir'}}, '<p>texte</p>');
+
+		editor.buttons.sytranslate.onAction();
+		const dialog = editor.dialogs[0];
+		expect(dialog.body.items.map((item) => item.name)).toEqual(['search', 'translation', 'key', 'value']);
+
+		const list = dialog.body.items[1].items;
+		// Sorted by key, and a blank first entry keeps the listbox unselected.
+		expect(list.map((item) => item.value)).toEqual(['', 'farewell', 'greeting']);
+		expect(list[2].text).toBe('greeting — Bonjour');
+		expect(dialog.body.items[1].label).toBe('Existing translations (2)');
+
+		const setData = vi.fn();
+		dialog.onChange({
+			getData: () => ({translation: 'greeting', key: '', value: ''}),
+			setData,
+		}, {name: 'translation'});
+		expect(setData).toHaveBeenCalledWith({key: 'greeting', value: 'Bonjour'});
+
+		// Picking the key already typed changes nothing.
+		dialog.onChange({
+			getData: () => ({translation: 'greeting', key: 'greeting', value: 'x'}),
+			setData,
+		}, {name: 'translation'});
+		expect(setData).toHaveBeenCalledTimes(1);
+	});
+
+	it('filters the list from the search field, accents and case included', async () => {
+		await boot({
+			...sy,
+			translations: {greeting: 'Bonjour', menu: 'Menu du jour', horaires: "Horaires d'été"},
+		}, '<p>texte</p>');
+
+		editor.buttons.sytranslate.onAction();
+		const dialog = editor.dialogs[0];
+		const redialed = [];
+		const api = (search) => ({
+			getData: () => ({search, key: 'typed', value: 'kept'}),
+			redial: (spec) => redialed.push(spec),
+		});
+
+		dialog.onChange(api('men'), {name: 'search'});
+		expect(redialed).toHaveLength(1);
+		expect(redialed[0].body.items[1].items.map((item) => item.value)).toEqual(['', 'menu']);
+		// The fields keep what the author typed during the redraw.
+		expect(redialed[0].initialData).toEqual({key: 'typed', value: 'kept', search: 'men', translation: ''});
+
+		// `ete` finds `Horaires d'été`: the needle is folded like the entry.
+		dialog.onChange(api('ete'), {name: 'search'});
+		expect(redialed[1].body.items[1].items.map((item) => item.value)).toEqual(['', 'horaires']);
+
+		// Another field never redraws the dialog.
+		dialog.onChange(api('x'), {name: 'key'});
+		expect(redialed).toHaveLength(2);
+	});
+
+	it('caps the list and shows how many entries answer', async () => {
+		const many = {};
+		for (let i = 0; i < 60; i++) many['k' + String(i).padStart(2, '0')] = 'v' + i;
+		await boot({...sy, translations: many}, '<p>texte</p>');
+
+		editor.buttons.sytranslate.onAction();
+		const dialog = editor.dialogs[0];
+		// 50 entries, plus the blank one that keeps the listbox unselected.
+		expect(dialog.body.items[1].items).toHaveLength(51);
+		expect(dialog.body.items[1].label).toBe('Existing translations (50/60)');
+	});
+
+	it('has no picker when the dictionary is empty', async () => {
+		await boot({translateUrl: '/editor/content/translate', translateLang: 'fr'}, '<p>texte</p>');
+
+		editor.buttons.sytranslate.onAction();
+		const dialog = editor.dialogs[0];
+		expect(dialog.body.items.map((item) => item.name)).toEqual(['key', 'value']);
+		expect(dialog.initialData).toEqual({key: '', value: ''});
+	});
+
+	it('lists a slot inserted during the session on the next opening', async () => {
+		const fetchMock = vi.fn(async () => ({ok: true, status: 200, text: async () => '{"status":"ok"}'}));
+		vi.stubGlobal('fetch', fetchMock);
+		await boot(sy, '<p>texte</p>');
+
+		editor.buttons.sytranslate.onAction();
+		editor.dialogs[0].onSubmit({getData: () => ({key: 'newkey', value: 'Nouveau'}), close: vi.fn()});
+		await flush();
+
+		// The page dictionary is stale after a save: the session copy is not.
+		editor.buttons.sytranslate.onAction();
+		const list = editor.dialogs[1].body.items[1].items;
+		expect(list.map((item) => item.value)).toEqual(['', 'greeting', 'newkey']);
+	});
+
+	it('takes the picker labels from the consumer', async () => {
+		await boot({...sy, labels: {search: 'Rechercher', existing: 'Traductions existantes'}}, '<p>texte</p>');
+
+		editor.buttons.sytranslate.onAction();
+		const dialog = editor.dialogs[0];
+		expect(dialog.body.items[0].label).toBe('Rechercher');
+		expect(dialog.body.items[1].label).toBe('Traductions existantes (1)');
+	});
+});
+
+describe('place translations', () => {
+	const sy = {
+		translateUrl: '/editor/place/translate',
+		translateLang: 'fr',
+		// The consumer translates the dialog labels (eater.space does).
+		labels: {delete: 'Supprimer', empty: 'La valeur ne peut pas être vide'},
+		translateLanguages: [
+			{code: 'fr', name: 'Français'},
+			{code: 'en', name: 'English'},
+			{code: 'es', name: 'Español'},
+		],
+		// The rendering dictionary of the page language, as the server passes it.
+		translations: {greeting: 'Bonjour'},
+		translationsByLang: {
+			fr: {greeting: 'Bonjour'},
+			en: {greeting: 'Hello'},
+			es: {greeting: 'Hola'},
+		},
+	};
+
+	function stubTranslationFetch() {
+		const fetchMock = vi.fn(async () => ({ok: true, status: 200, text: async () => '{"status":"ok"}'}));
+		vi.stubGlobal('fetch', fetchMock);
+		return fetchMock;
+	}
+
+	const names = (dialog) => dialog.body.items.filter((item) => !!item.name).map((item) => item.name);
+
+	/** `api` stand-in for a dialog body. */
+	function apiWith(data, overrides = {}) {
+		return {
+			getData: () => data,
+			setData: vi.fn(),
+			redial: vi.fn(),
+			close: vi.fn(),
+			...overrides,
+		};
+	}
+
+	it('inserts with the picker, a key and the value of the page language', async () => {
+		await boot(sy, '<p>texte</p>');
+
+		editor.buttons.sytranslate.onAction();
+		const dialog = editor.dialogs[0];
+		// Three fields, one language: no selector, no field per language.
+		expect(names(dialog)).toEqual(['search', 'translation', 'key', 'value']);
+		expect(dialog.body.items.find((item) => item.name === 'value').label).toBe('Français');
+		expect(dialog.initialData).toEqual({key: '', value: '', search: '', translation: ''});
+	});
+
+	it('shows the key read-only when editing one translation', async () => {
+		await boot(sy, '<p>{"greeting"}</p>');
+		editor.selection.node = editor.getBody().querySelector('span.sytranslate');
+
+		editor.buttons.sytranslate.onAction();
+		const dialog = editor.dialogs[0];
+		expect(names(dialog)).toEqual(['value']);
+		expect(dialog.body.items[0].type).toBe('htmlpanel');
+		expect(dialog.body.items[0].html).toContain('greeting');
+		expect(dialog.initialData).toEqual({value: 'Bonjour'});
+	});
+
+	it('posts only the value of the page language', async () => {
+		const fetchMock = stubTranslationFetch();
+		await boot(sy, '<p>{"greeting"}</p>');
+		editor.selection.node = editor.getBody().querySelector('span.sytranslate');
+
+		editor.buttons.sytranslate.onAction();
+		editor.dialogs[0].onSubmit(apiWith({value: 'Salut'}));
+		await flush();
+
+		expect(fetchMock.mock.calls.map((call) => call[1].body)).toEqual(['key=greeting&value=Salut&lang=fr']);
+		expect(editor.getBody().querySelector('span.sytranslate').textContent).toBe('Salut');
+	});
+
+	it('inserts a slot with an empty value and posts nothing', async () => {
+		const fetchMock = stubTranslationFetch();
+		await boot(sy, '<p>texte</p>');
+
+		editor.buttons.sytranslate.onAction();
+		editor.dialogs[0].onSubmit(apiWith({key: 'farewell', value: ''}));
+		await flush();
+
+		// A marker placed now, translated later: nothing to store, nothing sent.
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(serialize()).toContain('{"farewell"}');
+	});
+
+	it('refuses an empty value instead of deleting the row', async () => {
+		const fetchMock = stubTranslationFetch();
+		await boot(sy, '<p>{"greeting"}</p>');
+		editor.selection.node = editor.getBody().querySelector('span.sytranslate');
+
+		editor.buttons.sytranslate.onAction();
+		const close = vi.fn();
+		editor.dialogs[0].onSubmit(apiWith({value: '  '}, {close}));
+		await flush();
+
+		// Nothing is posted, the dialog stays open, and the author is told why.
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(close).not.toHaveBeenCalled();
+		expect(editor.notifications[0].text).toBe('La valeur ne peut pas être vide');
+		expect(editor.getBody().querySelector('span.sytranslate').textContent).toBe('Bonjour');
+	});
+
+	it('deletes a translation from its own button', async () => {
+		const fetchMock = stubTranslationFetch();
+		await boot(sy, '<p>{"greeting"}</p>');
+		editor.selection.node = editor.getBody().querySelector('span.sytranslate');
+
+		editor.buttons.sytranslate.onAction();
+		const dialog = editor.dialogs[0];
+		const remove = dialog.buttons.find((button) => button.name === 'delete');
+		expect(remove.type).toBe('custom');
+		expect(remove.text).toBe('Supprimer');
+
+		const api = apiWith({});
+		dialog.onAction(api, {name: 'delete'});
+		await flush();
+
+		expect(fetchMock.mock.calls.map((call) => call[1].body)).toEqual(['key=greeting&value=&lang=fr']);
+		expect(api.close).toHaveBeenCalled();
+		// The marker falls back to its key, as an untranslated slot does.
+		expect(editor.getBody().querySelector('span.sytranslate').textContent).toBe('greeting');
+	});
+
+	it('offers no delete button for a language that has no text', async () => {
+		await boot(sy, '<p>{"missing"}</p>');
+		editor.selection.node = editor.getBody().querySelector('span.sytranslate');
+
+		editor.buttons.sytranslate.onAction();
+		const dialog = editor.dialogs[0];
+		// No removal (there is no text), but the grid is still one click away.
+		expect(dialog.buttons.map((button) => button.name)).toEqual(['cancel', 'table', 'save']);
+	});
+
+	it('fills the key and the value from the picked translation', async () => {
+		await boot(sy, '<p>texte</p>');
+
+		editor.buttons.sytranslate.onAction();
+		const dialog = editor.dialogs[0];
+		const api = apiWith({translation: 'greeting', key: '', value: ''});
+		dialog.onChange(api, {name: 'translation'});
+
+		// No redraw needed: there is nothing else to refresh in this body.
+		expect(api.redial).not.toHaveBeenCalled();
+		expect(api.setData).toHaveBeenCalledWith({key: 'greeting', value: 'Bonjour'});
+	});
+
+	it('filters the list without losing the key already typed', async () => {
+		await boot({...sy, translationsByLang: {fr: {greeting: 'Bonjour', farewell: 'Au revoir'}}}, '<p>texte</p>');
+
+		editor.buttons.sytranslate.onAction();
+		const dialog = editor.dialogs[0];
+		const api = apiWith({search: 'greet', key: 'greeting', value: 'Bonjour'});
+		dialog.onChange(api, {name: 'search'});
+
+		const spec = api.redial.mock.calls[0][0];
+		expect(spec.initialData.key).toBe('greeting');
+		expect(spec.initialData.value).toBe('Bonjour');
+		expect(spec.initialData.search).toBe('greet');
+		// One match out of two, and the count tells how much is hidden.
+		expect(spec.body.items.find((item) => item.name === 'translation').label).toBe('Existing translations (1/2)');
+	});
+
+	it('uses footer button styles the theme accepts', async () => {
+		// `buttonType: 'normal'` throws at render in HugeRTE, and only there:
+		// the dialog stub validates it now, and this pins the two styles.
+		await boot(sy, '<p>{"greeting"}</p>');
+		editor.selection.node = editor.getBody().querySelector('span.sytranslate');
+
+		editor.buttons.sytranslate.onAction();
+		const dialog = editor.dialogs[0];
+		const custom = dialog.buttons.filter((button) => button.type === 'custom');
+		expect(custom.map((button) => button.name)).toEqual(['delete', 'table']);
+		custom.forEach((button) => {
+			expect(button.buttonType).toBe('secondary');
+		});
+	});
+
+	it('opens the translations editor from the dialog button', async () => {
+		const close = vi.fn();
+		await boot(sy, '<p>texte</p>');
+
+		editor.buttons.sytranslate.onAction();
+		editor.dialogs[0].onAction({close}, {name: 'table'});
+
+		expect(close).toHaveBeenCalled();
+		expect(document.querySelector('.sy-wysiwyg-translations')).not.toBeNull();
+	});
+
+	it('carries no hint about emptying a field any more', async () => {
+		await boot(sy, '<p>texte</p>');
+
+		editor.buttons.sytranslate.onAction();
+		const dialog = editor.dialogs[0];
+		expect(dialog.body.items.filter((item) => item.type === 'htmlpanel')).toHaveLength(0);
+	});
+});
+
+describe('translations editor', () => {
+	const sy = {
+		translateUrl: '/editor/place/translate',
+		translateLang: 'fr',
+		labels: {
+			table: 'Toutes les traductions',
+			save: 'Enregistrer',
+			missing: 'Manquantes',
+			newKey: 'Nouvelle clé',
+			duplicate: 'Clé en double : %s',
+			unsaved: 'Modifications non enregistrées',
+			saved: 'Enregistré',
+			close: 'Fermer',
+		},
+		translateLanguages: [
+			{code: 'fr', name: 'Français'},
+			{code: 'en', name: 'English'},
+			{code: 'es', name: 'Español'},
+		],
+		translations: {greeting: 'Bonjour', farewell: 'Au revoir'},
+		translationsByLang: {
+			fr: {greeting: 'Bonjour', farewell: 'Au revoir'},
+			en: {greeting: 'Hello'},
+			es: {},
+		},
+	};
+
+	function stubTranslationFetch() {
+		const fetchMock = vi.fn(async () => ({ok: true, status: 200, text: async () => '{"status":"ok"}'}));
+		vi.stubGlobal('fetch', fetchMock);
+		return fetchMock;
+	}
+
+	/** Boot, then reach the grid the way the author does: the dialog button. */
+	async function openGrid(overrides = {}, html = '<p>texte</p>') {
+		await boot({...sy, ...overrides}, html);
+		editor.buttons.sytranslate.onAction();
+		editor.dialogs[0].onAction({close: vi.fn()}, {name: 'table'});
+		return document.querySelector('.sy-wysiwyg-translations');
+	}
+
+	const button = (root, text) => Array.from(root.querySelectorAll('button'))
+		.find((candidate) => candidate.textContent.indexOf(text) === 0);
+	const rows = (root) => Array.from(root.querySelectorAll('tbody tr'));
+	const keyOf = (row) => row.querySelector('th input').value;
+	const cells = (row) => Array.from(row.querySelectorAll('td input'));
+	const type = (input, value) => {
+		input.value = value;
+		input.dispatchEvent(new Event('input'));
+	};
+
+	it('draws one column per language and one row per key', async () => {
+		const root = await openGrid();
+
+		expect(root.getAttribute('data-mce-bogus')).toBe('all');
+		expect(root.querySelector('strong').textContent).toBe('Toutes les traductions');
+		const heads = Array.from(root.querySelectorAll('thead th')).map((th) => th.textContent);
+		expect(heads).toEqual(['', 'Français', 'English', 'Español']);
+
+		// Sorted by key, accent and case folded.
+		expect(rows(root).map(keyOf)).toEqual(['farewell', 'greeting']);
+		expect(cells(rows(root)[1]).map((input) => input.value)).toEqual(['Bonjour', 'Hello', '']);
+		// The overlay never reaches the content.
+		expect(serialize()).not.toContain('sy-wysiwyg-translations');
+	});
+
+	it('frozen header and key column come from its own stylesheet', async () => {
+		await openGrid();
+
+		const style = document.head.querySelector('style[data-mce-bogus="all"]');
+		expect(style.textContent).toContain('position:sticky');
+		expect(style.textContent).toContain('overflow:auto');
+	});
+
+	it('filters rows on the key and on any language, accents folded', async () => {
+		const root = await openGrid({translationsByLang: {fr: {greeting: 'Bonjour', farewell: 'Au revoir'}, es: {greeting: 'Canción'}}});
+
+		const search = root.querySelector('input[type=search]');
+		type(search, 'cancion');
+		expect(rows(root).map(keyOf)).toEqual(['greeting']);
+
+		type(search, 'au revoir');
+		expect(rows(root).map(keyOf)).toEqual(['farewell']);
+	});
+
+	it('shows only the rows that miss a translation', async () => {
+		const root = await openGrid({translationsByLang: {fr: {greeting: 'Bonjour', farewell: 'Au revoir'}, en: {greeting: 'Hello'}, es: {greeting: 'Hola'}}});
+
+		root.querySelector('input[type=checkbox]').checked = true;
+		root.querySelector('input[type=checkbox]').dispatchEvent(new Event('change'));
+
+		// `greeting` is complete, `farewell` misses English and Spanish.
+		expect(rows(root).map(keyOf)).toEqual(['farewell']);
+	});
+
+	it('posts only the cell that changed', async () => {
+		const fetchMock = stubTranslationFetch();
+		const root = await openGrid();
+
+		const input = cells(rows(root)[1])[1];
+		type(input, 'Hi');
+		button(root, 'Enregistrer').click();
+		await flush();
+
+		expect(fetchMock.mock.calls.map((call) => call[1].body)).toEqual(['key=greeting&value=Hi&lang=en']);
+		// Saving keeps the grid open: the author often carries on.
+		expect(document.querySelector('.sy-wysiwyg-translations')).toBe(root);
+	});
+
+	it('reloads its baseline after a save, so a second save sends nothing', async () => {
+		const fetchMock = stubTranslationFetch();
+		const root = await openGrid();
+
+		type(cells(rows(root)[1])[1], 'Hi');
+		button(root, 'Enregistrer').click();
+		await flush();
+
+		// The button is back to its idle state, and the cell is no longer dirty.
+		expect(button(root, 'Enregistrer').disabled).toBe(true);
+		expect(button(root, 'Enregistrer').textContent).toBe('Enregistrer');
+		expect(cells(rows(root)[1])[1].className).not.toContain('is-changed');
+
+		button(root, 'Enregistrer').click();
+		await flush();
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
+	it('confirms the save without closing', async () => {
+		stubTranslationFetch();
+		const root = await openGrid();
+
+		type(cells(rows(root)[1])[1], 'Hi');
+		button(root, 'Enregistrer').click();
+		await flush();
+
+		expect(editor.notifications.map((note) => note.text)).toContain('Enregistré');
+		expect(document.querySelector('.sy-wysiwyg-translations')).toBe(root);
+	});
+
+	it('labels its close button as a close, not a cancel', async () => {
+		const root = await openGrid();
+
+		const buttons = Array.from(root.querySelectorAll('button')).map((item) => item.textContent);
+		expect(buttons).toContain('Fermer');
+		expect(buttons).not.toContain('Annuler');
+	});
+
+	it('stores nothing when a filled cell is emptied', async () => {
+		const fetchMock = stubTranslationFetch();
+		const root = await openGrid();
+
+		type(cells(rows(root)[1])[0], '');
+		button(root, 'Enregistrer').click();
+		await flush();
+
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it('removes a key from every language with its row button', async () => {
+		const fetchMock = stubTranslationFetch();
+		const root = await openGrid();
+
+		const remove = rows(root)[0].querySelector('th button');
+		expect(remove.getAttribute('aria-label')).toBe('Delete');
+		remove.click();
+		button(root, 'Enregistrer').click();
+		await flush();
+
+		expect(fetchMock.mock.calls.map((call) => call[1].body)).toEqual(['key=farewell&value=&lang=fr']);
+	});
+
+	it('adds a key from the new row button', async () => {
+		const fetchMock = stubTranslationFetch();
+		const root = await openGrid();
+
+		button(root, 'Nouvelle clé').click();
+		const row = rows(root)[0];
+		type(row.querySelector('th input'), 'welcome');
+		type(cells(row)[0], 'Bienvenue');
+
+		button(root, 'Enregistrer').click();
+		await flush();
+
+		// Only the filled cell is sent: an empty cell stores nothing.
+		expect(fetchMock.mock.calls.map((call) => call[1].body)).toEqual(['key=welcome&value=Bienvenue&lang=fr']);
+	});
+
+	it('refuses two rows with the same key', async () => {
+		const fetchMock = stubTranslationFetch();
+		const root = await openGrid();
+
+		type(rows(root)[0].querySelector('th input'), 'greeting');
+		const api = {close: vi.fn()};
+		button(root, 'Enregistrer').click();
+		await flush();
+
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(editor.notifications[0].text).toBe('Clé en double : greeting');
+		expect(document.querySelector('.sy-wysiwyg-translations')).toBe(root);
+		expect(api.close).not.toHaveBeenCalled();
+	});
+
+	it('renames a key, moves its rows and rewrites the markers', async () => {
+		const fetchMock = stubTranslationFetch();
+		const root = await openGrid({}, '<p>Dit {"greeting"}</p>');
+
+		type(rows(root)[1].querySelector('th input'), 'hello');
+		button(root, 'Enregistrer').click();
+		await flush();
+
+		const bodies = fetchMock.mock.calls.map((call) => call[1].body);
+		// The old key leaves every language it had a text in...
+		expect(bodies).toContain('key=greeting&value=&lang=fr');
+		expect(bodies).toContain('key=greeting&value=&lang=en');
+		// ...and the texts move to the new one.
+		expect(bodies).toContain('key=hello&value=Bonjour&lang=fr');
+		expect(bodies).toContain('key=hello&value=Hello&lang=en');
+
+		// The marker in the content follows the rename.
+		const span = editor.getBody().querySelector('span.sytranslate');
+		expect(span.getAttribute('data-key')).toBe('hello');
+		expect(span.textContent).toBe('Bonjour');
+		expect(serialize()).toContain('{"hello"}');
+	});
+
+	it('keeps the grid open on Escape when something changed', async () => {
+		const root = await openGrid();
+
+		type(cells(rows(root)[1])[0], 'Salut');
+		document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+
+		expect(document.querySelector('.sy-wysiwyg-translations')).toBe(root);
+		expect(editor.notifications[0].text).toBe('Modifications non enregistrées');
+	});
+
+	it('closes on Escape when nothing changed', async () => {
+		await openGrid();
+
+		document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+		expect(document.querySelector('.sy-wysiwyg-translations')).toBeNull();
 	});
 });
 
@@ -684,7 +1236,7 @@ describe('component dialog', () => {
 
 		const menu = document.querySelector('.sy-wysiwyg-menu');
 		expect(Array.from(menu.querySelectorAll('button')).map((button) => button.textContent))
-			.toEqual(['Modifier la traduction', 'Supprimer la traduction']);
+			.toEqual(['Modifier la traduction', 'Supprimer la traduction', 'All the translations']);
 
 		menu.querySelectorAll('button')[1].click();
 		await flush();
@@ -729,7 +1281,7 @@ describe('component dialog', () => {
 			.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 20, clientY: 30}));
 
 		const buttons = Array.from(document.querySelectorAll('.sy-wysiwyg-menu button'));
-		expect(buttons.map((button) => button.textContent)).toEqual(['Modifier la traduction', 'Supprimer la traduction']);
+		expect(buttons.map((button) => button.textContent)).toEqual(['Modifier la traduction', 'Supprimer la traduction', 'All the translations']);
 		expect(document.querySelector('.sy-wysiwyg-menu svg')).toBeNull();
 	});
 
@@ -1630,5 +2182,18 @@ describe('insertion palette', () => {
 		editor.fire('SetContent');
 
 		expect(frame.documentElement.getAttribute('data-bs-theme')).toBe('dark');
+	});
+});
+
+describe('dialog spec guard', () => {
+	it('rejects a footer button style the theme refuses', async () => {
+		const hugerte = installHugerte({});
+		const editor = await hugerte.init({target: document.createElement('div'), inline: true, sy: {}}).then((list) => list[0]);
+
+		expect(() => editor.windowManager.open({
+			title: 't',
+			body: {type: 'panel', items: []},
+			buttons: [{type: 'custom', name: 'x', text: 'X', buttonType: 'normal'}],
+		})).toThrow(/Unsupported buttonType/);
 	});
 });

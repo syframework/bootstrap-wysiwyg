@@ -132,6 +132,11 @@ class Config {
 
 			// Misc
 			'translations'    => self::scalarMap($raw, 'translations'),
+			// Per-language dictionary (`{lang: {key: value}}`) and the languages
+			// the dialog offers (`[{code, name}]`): both empty keeps the
+			// single-language dialog the CMS uses.
+			'translationsByLang' => self::translationsByLang($raw, 'translate-values'),
+			'translateLanguages' => self::translateLanguages($raw, 'translate-languages'),
 			'translateUrl'    => self::nullableString($raw, 'translate-url'),
 			'translateLang'   => self::nullableString($raw, 'translate-lang'),
 			'translateLabels' => self::scalarMap($raw, 'translate-labels'),
@@ -548,6 +553,64 @@ class Config {
 	 * @param string[] $reserved Keys the engine writes itself
 	 * @return array
 	 */
+	/**
+	 * `{lang: {key: value}}`: the dictionary of every language the dialog edits.
+	 *
+	 * Empty when the consumer is mono-language. A flat `translations` map cannot
+	 * carry this shape, and `scalarMap()` refuses nested arrays on purpose.
+	 *
+	 * @param  array $raw
+	 * @param  string $key
+	 * @return array
+	 */
+	private static function translationsByLang(array $raw, $key) {
+		$value = self::dig($raw, $key);
+		if ($value === null) return [];
+		if (!is_array($value)) throw new InvalidArgumentException("$key must be an array");
+
+		$result = [];
+		foreach ($value as $lang => $dictionary) {
+			if (!is_string($lang) or preg_match('/^[a-z]{2,3}$/', $lang) !== 1) {
+				throw new InvalidArgumentException("$key keys must be language codes");
+			}
+			if (!is_array($dictionary)) throw new InvalidArgumentException("$key.$lang must be an array");
+			$result[$lang] = self::scalarMap([$key => $dictionary], $key);
+		}
+		return $result;
+	}
+
+	/**
+	 * `[{code, name}]`: the languages the dialog offers, in display order.
+	 *
+	 * The engine knows no `LANGS` constant: the consumer names the languages,
+	 * and a name is optional (the code is used when it is missing).
+	 *
+	 * @param  array $raw
+	 * @param  string $key
+	 * @return array
+	 */
+	private static function translateLanguages(array $raw, $key) {
+		$value = self::dig($raw, $key);
+		if ($value === null) return [];
+		if (!is_array($value) or array_values($value) !== $value) {
+			throw new InvalidArgumentException("$key must be a list");
+		}
+
+		$result = [];
+		foreach ($value as $item) {
+			if (!is_array($item) or !isset($item['code']) or !is_string($item['code'])) {
+				throw new InvalidArgumentException("$key items must carry a code");
+			}
+			if (preg_match('/^[a-z]{2,3}$/', $item['code']) !== 1) {
+				throw new InvalidArgumentException("$key codes must be language codes");
+			}
+			// `and` binds looser than `?:`, which would store a boolean here.
+			$name = isset($item['name']) && is_scalar($item['name']) ? (string) $item['name'] : $item['code'];
+			$result[] = ['code' => $item['code'], 'name' => $name];
+		}
+		return $result;
+	}
+
 	private static function scalarMap(array $raw, $key, array $reserved = []) {
 		$value = self::dig($raw, $key);
 		if ($value === null) return [];

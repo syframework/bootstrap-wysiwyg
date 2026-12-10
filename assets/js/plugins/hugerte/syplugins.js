@@ -28,7 +28,19 @@
 		language: 'Translation',
 		key: 'Key',
 		value: 'Value',
-		add: 'Insert a translation'
+		add: 'Insert a translation',
+		search: 'Search a translation',
+		existing: 'Existing translations',
+		delete: 'Delete',
+		empty: 'The value cannot be empty',
+		table: 'All the translations',
+		save: 'Save',
+		missing: 'Missing only',
+		newKey: 'New key',
+		duplicate: 'Duplicate key: %s',
+		unsaved: 'There are unsaved changes',
+		saved: 'Saved',
+		close: 'Close'
 	};
 
 	function settings(editor) {
@@ -373,17 +385,26 @@
 		if (window.console && window.console.warn) window.console.warn('SyWysiwyg sytranslate: ' + message);
 	}
 
-	/** POST `key` / `value` (+ `lang`) to the consumer endpoint. */
-	function persist(editor, key, value) {
+	/** POST `key` / `value` (+ `lang`); an empty `value` removes that language. */
+	function persist(editor, key, value, lang, strict) {
 		var sy = settings(editor);
 		if (typeof sy.translateUrl !== 'string' || sy.translateUrl === '') return Promise.resolve(null);
+
+		var code = typeof lang === 'string' && lang !== ''
+			? lang
+			: (typeof sy.translateLang === 'string' ? sy.translateLang : '');
 
 		var body = new URLSearchParams();
 		body.append('key', key);
 		body.append('value', value);
-		if (typeof sy.translateLang === 'string' && sy.translateLang !== '') body.append('lang', sy.translateLang);
+		if (code !== '') body.append('lang', code);
 
-		return fetch(sy.translateUrl, {
+		return send(editor, sy.translateUrl, body, strict);
+	}
+
+	/** Request and error reporting shared by every translation write. */
+	function send(editor, url, body, strict) {
+		var request = fetch(url, {
 			method: 'POST',
 			credentials: 'same-origin',
 			headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
@@ -400,7 +421,11 @@
 				if (data && data.status === 'ko') throw new Error(data.message || 'translation refused by the endpoint');
 				return data;
 			});
-		}).catch(function (error) {
+		});
+		// The dialog reports and carries on; the translations editor needs to
+		// know that a write failed before it refreshes its baseline.
+		if (strict) return request;
+		return request.catch(function (error) {
 			report(editor, error.message);
 			return null;
 		});
@@ -431,45 +456,837 @@
 		});
 	}
 
+	/** How many entries a filtered picker lists at once. */
+	var PICKER_LIMIT = 50;
+
+	/** Display language of the editor (`translate-lang`), `''` when unset. */
+	function displayLanguage(editor) {
+		var lang = settings(editor).translateLang;
+		return typeof lang === 'string' ? lang : '';
+	}
+
+	/** Languages the dialog offers (`[{code, name}]`); empty = mono-language. */
+	function languages(editor) {
+		var list = settings(editor).translateLanguages;
+		return Array.isArray(list) ? list : [];
+	}
+
+	/**
+	 * Session copy of the per-language dictionary (`{lang: {key: value}}`).
+	 *
+	 * `translate-values` carries the full map; a consumer that only ships
+	 * `translations` (the CMS) gets it under the display language. A slot saved
+	 * from the dialog lives in this copy, so the picker reuses it without a
+	 * reload and the page options are never mutated. One copy per editor.
+	 */
+	var sessionDictionaries = typeof WeakMap === 'function' ? new WeakMap() : null;
+
+	function dictionary(editor) {
+		if (sessionDictionaries) {
+			var cached = sessionDictionaries.get(editor);
+			if (cached) return cached;
+		}
+
+		var sy = settings(editor);
+		var byLang = sy.translationsByLang && typeof sy.translationsByLang === 'object' ? sy.translationsByLang : {};
+		var seeded = {};
+
+		Object.keys(byLang).forEach(function (code) {
+			seeded[code] = Object.assign({}, byLang[code]);
+		});
+		if (Object.keys(seeded).length === 0) {
+			seeded[displayLanguage(editor)] = Object.assign({}, sy.translations || {});
+		}
+
+		if (sessionDictionaries) sessionDictionaries.set(editor, seeded);
+		return seeded;
+	}
+
+	/** Value of `key` in `lang`, else the first language that has one. */
+	function dictionaryValue(session, key, lang) {
+		if (lang !== '' && session[lang] && typeof session[lang][key] === 'string') return session[lang][key];
+
+		var codes = Object.keys(session);
+		for (var i = 0; i < codes.length; i++) {
+			if (session[codes[i]] && typeof session[codes[i]][key] === 'string') return session[codes[i]][key];
+		}
+		return '';
+	}
+
+	/** Every key of the dictionary, sorted, with the display-language value. */
+	function translationEntries(session, lang) {
+		var seen = {};
+		Object.keys(session).forEach(function (code) {
+			Object.keys(session[code] || {}).forEach(function (key) {
+				seen[key] = true;
+			});
+		});
+
+		return Object.keys(seen).sort(function (a, b) {
+			return a.localeCompare(b);
+		}).map(function (key) {
+			return {key: key, value: dictionaryValue(session, key, lang)};
+		});
+	}
+
+	/** HTML-escape a label before handing it to an `htmlpanel`. */
+	function escapeHtml(value) {
+		return String(value === null || value === undefined ? '' : value)
+			.replace(/&/g, '&amp;')
+			.replace(/</g, '&lt;')
+			.replace(/>/g, '&gt;')
+			.replace(/"/g, '&quot;');
+	}
+
+	/** Case- and accent-insensitive form, so `horaires` finds `Horaires d'ete`. */
+	function fold(value) {
+		var text = String(value === null || value === undefined ? '' : value).toLowerCase();
+		if (typeof text.normalize === 'function') {
+			text = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+		}
+		return text;
+	}
+
+	/** Whether an entry answers the search field. */
+	function matchesEntry(entry, query) {
+		var needle = fold(query).trim();
+		if (needle === '') return true;
+		return fold(entry.key).indexOf(needle) !== -1 || fold(entry.value).indexOf(needle) !== -1;
+	}
+
+	/**
+	 * Translation dialog: one key, one value, in the language of the page.
+	 *
+	 * A field per language overflowed the body past a handful of them, and a
+	 * language selector only displaced the problem: the other languages belong
+	 * to the translations editor (`sytranslate` table view), not to this
+	 * dialog. Two uses here — insert a `{"key"}` marker, with the picker that
+	 * reuses a stored translation, or edit the value of an existing one, whose
+	 * key is shown read-only because a rename would orphan the other rows.
+	 */
 	function openDialog(editor, node) {
 		var text = labels(editor);
+		var lang = displayLanguage(editor);
+		var offered = languages(editor);
+		var session = dictionary(editor);
+		var entries = translationEntries(session, lang);
 		var anchor = node || (editor.selection && typeof editor.selection.getNode === 'function' ? editor.selection.getNode() : null);
 		var current = anchor ? editor.dom.getParent(anchor, 'span.sytranslate[data-key]', editor.getBody()) : null;
 		if (!current && anchor && anchor.nodeType === 1 && anchor.matches && anchor.matches('span.sytranslate[data-key]')) current = anchor;
 
-		editor.windowManager.open({
-			title: text.language,
-			body: {
-				type: 'panel',
-				items: [
-					{type: 'input', name: 'key', label: text.key},
-					{type: 'input', name: 'value', label: text.value}
-				]
-			},
-			buttons: [
-				{type: 'cancel', name: 'cancel', text: 'Annuler'},
-				{type: 'submit', name: 'save', text: 'OK', primary: true}
-			],
-			initialData: current
-				? {key: current.getAttribute('data-key') || '', value: current.textContent || ''}
-				: {key: '', value: ''},
-			onSubmit: function (api) {
-				var data = api.getData();
-				var key = String(data.key || '').replace(/[{}"]/g, '').trim();
-				var value = String(data.value || '').trim();
-				if (key === '') return;
+		var original = current ? String(current.getAttribute('data-key') || '') : '';
 
-				if (current) {
-					current.setAttribute('data-key', key);
-					current.textContent = value;
-				} else {
-					insertTranslation(editor, key, value);
-				}
-				syncOccurrences(editor, key, value);
-				persist(editor, key, value);
-				api.close();
+		// The picker reuses a stored translation. It is useless on an existing
+		// span, whose field is already filled from it.
+		var withPicker = !current && entries.length > 0;
+
+		/** Name the field prints for a code: its label, else the code. */
+		function languageName(code) {
+			for (var i = 0; i < offered.length; i++) {
+				if (offered[i].code === code) return offered[i].name || code;
 			}
+			return code;
+		}
+
+		/** Stored value of `key` in the page language, `''` when absent. */
+		function textFor(key) {
+			return session[lang] && typeof session[lang][key] === 'string' ? session[lang][key] : '';
+		}
+
+		/** Form state, whichever body the dialog currently shows. */
+		function formOf(api) {
+			var data = api.getData();
+			return {
+				key: String(data.key || ''),
+				search: String(data.search || ''),
+				translation: String(data.translation || ''),
+				value: String(data.value || '')
+			};
+		}
+
+		/**
+		 * Dialog spec for one search term.
+		 *
+		 * HugeRTE draws the body once: filtering the list needs a new spec,
+		 * which `onChange` hands to `api.redial()` — the same mechanism the
+		 * component dialog uses.
+		 */
+		function specFor(query, form) {
+			var items = [];
+			var initialData = {};
+
+			if (withPicker) {
+				var shown = entries.filter(function (entry) {
+					return matchesEntry(entry, query);
+				}).slice(0, PICKER_LIMIT);
+
+				// The blank entry keeps the listbox unselected until the author
+				// picks one, whatever the redraw.
+				var options = [{text: '\u2014', value: ''}];
+				shown.forEach(function (entry) {
+					options.push({text: entry.key + ' \u2014 ' + entry.value, value: entry.key});
+				});
+
+				items.push({type: 'input', name: 'search', label: text.search});
+				items.push({
+					type: 'listbox',
+					name: 'translation',
+					label: text.existing + ' ('
+						+ (shown.length === entries.length ? entries.length : shown.length + '/' + entries.length)
+						+ ')',
+					items: options
+				});
+				initialData.search = query;
+				initialData.translation = '';
+			}
+
+			if (current) {
+				// Editing one translation: the key is shown, not offered.
+				items.push({
+					type: 'htmlpanel',
+					html: '<p style="margin:0 0 .5rem"><strong>' + escapeHtml(text.key) + '</strong> <code>'
+						+ escapeHtml(original) + '</code></p>'
+				});
+			} else {
+				items.push({type: 'input', name: 'key', label: text.key});
+				initialData.key = form.key;
+			}
+
+			items.push({type: 'input', name: 'value', label: offered.length > 0 ? languageName(lang) : text.value});
+			initialData.value = form.value;
+
+			// Removing a translation is an explicit action: an emptied field
+			// stores nothing, it never deletes the row of that language.
+			var buttons = [{type: 'cancel', name: 'cancel', text: 'Annuler'}];
+			if (current && textFor(original) !== '') {
+				buttons.push({type: 'custom', name: 'delete', text: text.delete, buttonType: 'secondary'});
+			}
+			// The other languages live in the grid, one click away from here.
+			if (offered.length > 0) {
+				buttons.push({type: 'custom', name: 'table', text: text.table, buttonType: 'secondary'});
+			}
+			buttons.push({type: 'submit', name: 'save', text: 'OK', primary: true});
+
+			return {
+				title: text.language,
+				body: {type: 'panel', items: items},
+				buttons: buttons,
+				initialData: initialData,
+				onAction: function (api, details) {
+					if (!details) return;
+					if (details.name === 'table') {
+						api.close();
+						openTranslationsEditor(editor, current ? original : '');
+						return;
+					}
+					if (details.name !== 'delete' || !current) return;
+					// One language of one key goes; the marker then falls back to the
+					// site dictionary at render time, as an untranslated one.
+					if (session[lang]) delete session[lang][original];
+					current.textContent = original;
+					syncOccurrences(editor, original, original);
+					persist(editor, original, '', lang);
+					api.close();
+				},
+				onChange: function (api, details) {
+					if (!details || !details.name) return;
+					var form = formOf(api);
+
+					if (details.name === 'search') {
+						api.redial(specFor(form.search, form));
+						return;
+					}
+
+					if (details.name !== 'translation') return;
+					var picked = form.translation;
+					if (picked === '' || picked === form.key) return;
+
+					// Reusing a stored translation fills the key and the value of
+					// the page language in place.
+					api.setData({key: picked, value: dictionaryValue(session, picked, lang)});
+				},
+				onSubmit: function (api) {
+					var form = formOf(api);
+					// An existing slot keeps its key: the dialog shows it read-only.
+					var key = current ? original : form.key.replace(/[{}\"]/g, '').trim();
+					if (key === '') return;
+
+					var value = form.value.trim();
+					// Nothing to store is not a deletion: refuse, and name the
+					// button that removes a translation.
+					if (current && value === '') {
+						report(editor, text.empty);
+						return;
+					}
+
+					var stored = textFor(key);
+					var writes = [];
+					if (value !== '' && value !== stored) writes.push({key: key, value: value, code: lang});
+
+					// Local copy first: the picker, the spans and the text below
+					// read the dictionary, not the network.
+					writes.forEach(function (write) {
+						if (!session[write.code]) session[write.code] = {};
+						session[write.code][write.key] = write.value;
+					});
+
+					// The span shows the page language, never another one: the page
+					// falls back to the site dictionary when it has no translation.
+					var shownText = textFor(key) || key;
+					if (current) {
+						current.textContent = shownText;
+					} else {
+						insertTranslation(editor, key, shownText);
+					}
+					syncOccurrences(editor, key, shownText);
+
+					writes.forEach(function (write) {
+						persist(editor, write.key, write.value, write.code);
+					});
+					api.close();
+				}
+			};
+		}
+
+		// The edit body opens on the value of the page language, never another's.
+		var initialValue = current && offered.length > 0 ? textFor(original) : dictionaryValue(session, original, lang);
+		editor.windowManager.open(specFor('', {key: original, search: '', translation: '', value: initialValue}));
+	}
+
+	/** Short confirmation, when the editor exposes a notification manager. */
+	function notice(editor, message) {
+		if (!editor.notificationManager || typeof editor.notificationManager.open !== 'function') return;
+		editor.notificationManager.open({text: message, type: 'success', timeout: 2000});
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Translations editor: the whole dictionary of the place in one grid
+	 *
+	 * The dialog edits one key in one language. A place with twenty keys and
+	 * four languages needs the grid itself: this overlay draws it, freezes the
+	 * header row and the key column, and posts only the cells that changed.
+	 *
+	 * No dialog body can carry that: HugeRTE has no table widget, and the
+	 * fields of an `htmlpanel` are invisible to `api.getData()`. The overlay is
+	 * plain DOM in the editor document — like the context menu — tagged
+	 * `data-mce-bogus` so it never reaches `getContent()`, with its own style
+	 * element so it needs no stylesheet from the consumer.
+	 * ------------------------------------------------------------------ */
+
+	var TABLE_CLASS = 'sy-wysiwyg-translations';
+
+	/** Overlay of each editor: `WeakMap` so a removed editor leaks nothing. */
+	var tableRoots = typeof WeakMap === 'function' ? new WeakMap() : null;
+
+	/** Style rules of the overlay, built once on the class name. */
+	function tableStyle() {
+		var cls = '.' + TABLE_CLASS;
+		return [
+			cls + '{position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;',
+			'padding:2vh 2vw;background:rgba(15,23,42,.45);font:13px/1.4 system-ui,-apple-system,Segoe UI,sans-serif}',
+			cls + '__panel{display:flex;flex-direction:column;width:min(1200px,96vw);height:min(760px,92vh);overflow:hidden;',
+			'background:#fff;color:#111827;border-radius:8px;box-shadow:0 24px 60px rgba(0,0,0,.35)}',
+			cls + '__bar{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;padding:.6rem .8rem;border-bottom:1px solid #e5e7eb}',
+			cls + '__bar strong{margin-right:auto}',
+			cls + '__bar input[type=search]{flex:1 1 14rem;min-width:10rem;padding:.3rem .45rem;border:1px solid #d1d5db;border-radius:4px;font:inherit}',
+			cls + '__bar label{display:flex;gap:.3rem;align-items:center;white-space:nowrap}',
+			cls + '__bar button{font:inherit;padding:.3rem .6rem;border:1px solid #d1d5db;border-radius:4px;background:#f9fafb;cursor:pointer}',
+			cls + '__bar button.is-primary{background:#2563eb;border-color:#2563eb;color:#fff}',
+			cls + '__bar button[disabled]{opacity:.6;cursor:default}',
+			cls + '__body{flex:1 1 auto;overflow:auto}',
+			cls + '__body table{border-collapse:separate;border-spacing:0;width:100%}',
+			cls + '__body thead th{position:sticky;top:0;z-index:3;background:#f3f4f6;text-align:left;white-space:nowrap;',
+			'padding:.4rem .5rem;border-bottom:1px solid #d1d5db;font-weight:600}',
+			cls + '__body thead th:first-child{left:0;z-index:4}',
+			cls + '__body tbody th{position:sticky;left:0;z-index:2;display:flex;gap:.25rem;align-items:center;',
+			'background:#fff;text-align:left;padding:.2rem .3rem;border-right:1px solid #e5e7eb;border-bottom:1px solid #f1f5f9}',
+			cls + '__body tbody td{padding:.2rem .3rem;border-bottom:1px solid #f1f5f9}',
+			cls + '__body input{width:100%;box-sizing:border-box;padding:.25rem .35rem;border:1px solid #d1d5db;',
+			'border-radius:4px;font:inherit;background:#fff;color:inherit}',
+			cls + '__body input.is-changed{border-color:#f59e0b;background:#fffbeb}',
+			cls + '__body input.is-cleared{border-color:#ef4444;background:#fef2f2}',
+			cls + '__body input.is-missing{background:#fef2f2}',
+			cls + '__body th input{flex:1 1 auto;font-weight:600}',
+			cls + '__remove{border:0;background:none;color:#9ca3af;cursor:pointer;font-size:1rem;line-height:1;padding:0 .2rem}',
+			cls + '__remove:hover{color:#ef4444}',
+			cls + '__bar strong{white-space:nowrap}'
+		].join('');
+	}
+
+	/** Element helper: the overlay is built node by node, never from HTML. */
+	function tableNode(doc) {
+		return function node(tag, className, textContent) {
+			var element = doc.createElement(tag);
+			if (className) element.className = className;
+			if (textContent !== undefined && textContent !== null) element.textContent = textContent;
+			return element;
+		};
+	}
+
+	/**
+	 * Open the translations editor, optionally filtered on one key.
+	 *
+	 * @param {Object} editor     HugeRTE instance
+	 * @param {string} focusKey   key to show first (`''` for none)
+	 */
+	function openTranslationsEditor(editor, focusKey) {
+		var text = labels(editor);
+		var offered = languages(editor);
+		if (offered.length === 0) return;
+
+		closeTranslationsEditor(editor);
+
+		var lang = displayLanguage(editor);
+		var session = dictionary(editor);
+		var doc = typeof editor.getDoc === 'function' ? editor.getDoc() : document;
+		var node = tableNode(doc);
+
+		/** Draft rows: `{original, key, values: {code: text}}`. */
+		var rows = [];
+		/** Keys the author deleted: removed from every language on save. */
+		var deleted = [];
+		/** What the server holds, `key => {code: value}`. */
+		var saved = {};
+
+		function snapshot() {
+			var keys = {};
+			offered.forEach(function (language) {
+				var dictionary = session[language.code] || {};
+				Object.keys(dictionary).forEach(function (key) {
+					if (!keys[key]) keys[key] = {};
+					keys[key][language.code] = dictionary[key];
+				});
+			});
+			return keys;
+		}
+
+		function sortKeys(list) {
+			return list.sort(function (a, b) {
+				var left = fold(a);
+				var right = fold(b);
+				if (left === right) return 0;
+				return left < right ? -1 : 1;
+			});
+		}
+
+		function reset() {
+			saved = snapshot();
+			rows = sortKeys(Object.keys(saved)).map(function (key) {
+				var values = {};
+				offered.forEach(function (language) {
+					values[language.code] = saved[key][language.code] || '';
+				});
+				return {original: key, key: key, values: values};
+			});
+			deleted = [];
+		}
+
+		reset();
+
+		/** `true` when a cell differs from what the server holds. */
+		function changed(row, code) {
+			var before = String((saved[row.original] || {})[code] || '').trim();
+			return String(row.values[code] || '').trim() !== before;
+		}
+
+		function isMissing(row, code) {
+			return String(row.values[code] || '').trim() === '';
+		}
+
+		function dirty() {
+			if (deleted.length > 0) return true;
+			return rows.some(function (row) {
+				if (String(row.key || '').trim() !== row.original) return true;
+				return offered.some(function (language) {
+					return changed(row, language.code);
+				});
+			});
+		}
+
+		function matches(row) {
+			if (missingBox.checked) {
+				var complete = offered.every(function (language) {
+					return !isMissing(row, language.code);
+				});
+				if (complete) return false;
+			}
+			var needle = fold(filter.value).trim();
+			if (needle === '') return true;
+			if (fold(row.key).indexOf(needle) !== -1) return true;
+			return offered.some(function (language) {
+				return fold(row.values[language.code] || '').indexOf(needle) !== -1;
+			});
+		}
+
+		/* --- chrome ------------------------------------------------------- */
+
+		var style = tableNode(doc)('style');
+		style.setAttribute('data-mce-bogus', 'all');
+		style.textContent = tableStyle();
+
+		var root = node('div', TABLE_CLASS);
+		root.setAttribute('data-mce-bogus', 'all');
+		root.setAttribute('role', 'dialog');
+		root.setAttribute('aria-modal', 'true');
+		root.setAttribute('aria-label', text.table);
+
+		var panel = node('div', TABLE_CLASS + '__panel');
+		var bar = node('div', TABLE_CLASS + '__bar');
+
+		var title = node('strong', null, text.table);
+		var filter = node('input');
+		filter.type = 'search';
+		filter.placeholder = text.search;
+		filter.setAttribute('aria-label', text.search);
+
+		var missingBox = node('input');
+		missingBox.type = 'checkbox';
+		var missingLabel = node('label');
+		missingLabel.appendChild(missingBox);
+		missingLabel.appendChild(doc.createTextNode(' ' + text.missing));
+
+		var addButton = node('button', null, text.newKey);
+		addButton.type = 'button';
+
+		var saveButton = node('button', 'is-primary', text.save);
+		saveButton.type = 'button';
+
+		var closeButton = node('button', null, text.close);
+		closeButton.type = 'button';
+
+		bar.appendChild(title);
+		bar.appendChild(filter);
+		bar.appendChild(missingLabel);
+		bar.appendChild(addButton);
+		bar.appendChild(closeButton);
+		bar.appendChild(saveButton);
+
+		var wrapper = node('div', TABLE_CLASS + '__body');
+		var table = node('table');
+		var thead = node('thead');
+		var headRow = node('tr');
+		var corner = node('th', null, '');
+		corner.scope = 'col';
+		headRow.appendChild(corner);
+		offered.forEach(function (language) {
+			var th = node('th', null, language.name || language.code);
+			th.scope = 'col';
+			headRow.appendChild(th);
 		});
+		thead.appendChild(headRow);
+		var tbody = node('tbody');
+		table.appendChild(thead);
+		table.appendChild(tbody);
+		wrapper.appendChild(table);
+
+		panel.appendChild(bar);
+		panel.appendChild(wrapper);
+		root.appendChild(panel);
+
+		/* --- rendering ---------------------------------------------------- */
+
+		function markInput(input, row, code) {
+			var classes = [];
+			if (isMissing(row, code)) classes.push('is-missing');
+			if (changed(row, code)) {
+				classes.push(String(row.values[code] || '').trim() === '' ? 'is-cleared' : 'is-changed');
+			}
+			input.className = classes.join(' ');
+		}
+
+		function countChanged() {
+			var count = 0;
+			rows.forEach(function (row) {
+				// A rename is a change too: it rewrites the key of every row.
+				if (String(row.key || '').trim() !== row.original) count++;
+				offered.forEach(function (language) {
+					if (changed(row, language.code)) count++;
+				});
+			});
+			return count + deleted.length;
+		}
+
+		function refreshStatus() {
+			var count = countChanged();
+			// The count rides on the button: no label to translate for it.
+			saveButton.textContent = count === 0 ? text.save : text.save + ' (' + count + ')';
+			saveButton.disabled = count === 0;
+		}
+
+		function render() {
+			tbody.textContent = '';
+			rows.forEach(function (row) {
+				if (!matches(row)) return;
+				var tr = node('tr');
+
+				var th = node('th');
+				th.scope = 'row';
+				var keyInput = node('input');
+				keyInput.value = row.key;
+				keyInput.setAttribute('data-row', row.key);
+				keyInput.setAttribute('data-lang', '__key__');
+				keyInput.setAttribute('aria-label', text.key);
+				keyInput.addEventListener('input', function () {
+					row.key = keyInput.value;
+					refreshStatus();
+				});
+				var remove = node('button', TABLE_CLASS + '__remove', '\u00d7');
+				remove.type = 'button';
+				remove.title = text.delete;
+				remove.setAttribute('aria-label', text.delete);
+				remove.addEventListener('click', function () {
+					var index = rows.indexOf(row);
+					if (index >= 0) rows.splice(index, 1);
+					// Only a key the server holds needs a removal; a draft row is
+					// simply forgotten.
+					if (row.original !== '' && saved[row.original]) deleted.push(row.original);
+					render();
+					refreshStatus();
+				});
+				th.appendChild(keyInput);
+				th.appendChild(remove);
+				tr.appendChild(th);
+
+				offered.forEach(function (language) {
+					var td = node('td');
+					var input = node('input');
+					input.value = row.values[language.code] || '';
+					input.setAttribute('data-row', row.key);
+					input.setAttribute('data-lang', language.code);
+					input.setAttribute('aria-label', (language.name || language.code) + ' \u2014 ' + row.key);
+					markInput(input, row, language.code);
+					input.addEventListener('input', function () {
+						row.values[language.code] = input.value;
+						markInput(input, row, language.code);
+						refreshStatus();
+					});
+					td.appendChild(input);
+					tr.appendChild(td);
+				});
+
+				tbody.appendChild(tr);
+			});
+		}
+
+		/* --- saving ------------------------------------------------------- */
+
+		function applyWrites(writes) {
+			writes.forEach(function (write) {
+				if (!session[write.code]) session[write.code] = {};
+				if (write.value === '') delete session[write.code][write.key];
+				else session[write.code][write.key] = write.value;
+			});
+		}
+
+		/** Marker text of a key in the page language, `key` when untranslated. */
+		function pageText(key) {
+			return session[lang] && typeof session[lang][key] === 'string' && session[lang][key] !== ''
+				? session[lang][key]
+				: key;
+		}
+
+		/** Renaming a key rewrites the markers that point at the old one. */
+		function renameMarkers(from, to) {
+			Array.prototype.forEach.call(editor.getBody().querySelectorAll('span.sytranslate[data-key]'), function (span) {
+				if (span.getAttribute('data-key') !== from) return;
+				span.setAttribute('data-key', to);
+				span.textContent = pageText(to);
+			});
+		}
+
+		function collect() {
+			var writes = [];
+			var seen = {};
+			var renameTo = {};
+
+			rows.forEach(function (row) {
+				var key = String(row.key || '').trim();
+				if (key === '' || seen[key]) return;
+				seen[key] = true;
+				if (row.original !== '' && row.original !== key) renameTo[row.original] = key;
+			});
+
+			rows.forEach(function (row) {
+				var key = String(row.key || '').trim();
+				if (key === '') return;
+				var before = saved[row.original] || {};
+				var rename = row.original !== '' && row.original !== key;
+
+				// A rename leaves the old key before writing the new one.
+				if (rename) {
+					offered.forEach(function (language) {
+						if (String(before[language.code] || '') !== '') {
+							writes.push({key: row.original, value: '', code: language.code});
+						}
+					});
+				}
+
+				offered.forEach(function (language) {
+					var code = language.code;
+					var value = String(row.values[code] || '').trim();
+					// An emptied cell stores nothing: removal is explicit.
+					if (value === '') return;
+					var stored = rename ? '' : String(before[code] || '').trim();
+					if (value !== stored) writes.push({key: key, value: value, code: code});
+				});
+			});
+
+			deleted.forEach(function (key) {
+				var before = saved[key] || {};
+				offered.forEach(function (language) {
+					if (String(before[language.code] || '') !== '') {
+						writes.push({key: key, value: '', code: language.code});
+					}
+				});
+			});
+
+			return {writes: writes, renames: renameTo, seen: seen};
+		}
+
+		function duplicate() {
+			var seen = {};
+			for (var i = 0; i < rows.length; i++) {
+				var key = String(rows[i].key || '').trim();
+				if (key === '') continue;
+				if (seen[key]) return key;
+				seen[key] = true;
+			}
+			return '';
+		}
+
+		function runSequential(writes) {
+			return writes.reduce(function (chain, write) {
+				return chain.then(function () {
+					return persist(editor, write.key, write.value, write.code, true);
+				});
+			}, Promise.resolve());
+		}
+
+		function saveAll() {
+			var clash = duplicate();
+			if (clash !== '') {
+				report(editor, text.duplicate.replace('%s', clash));
+				return;
+			}
+
+			var plan = collect();
+			if (plan.writes.length === 0) {
+				close();
+				return;
+			}
+
+			// Saving keeps the grid open: an author often saves one language, then
+			// carries on with the next. The cell that had the focus is found again
+			// after the redraw.
+			var active = doc.activeElement;
+			var activeRow = active && active.getAttribute ? active.getAttribute('data-row') : null;
+			var activeLang = active && active.getAttribute ? active.getAttribute('data-lang') : null;
+
+			saveButton.disabled = true;
+			runSequential(plan.writes).then(function () {
+				applyWrites(plan.writes);
+				Object.keys(plan.renames).forEach(function (from) {
+					renameMarkers(from, plan.renames[from]);
+				});
+				Object.keys(plan.seen).forEach(function (key) {
+					syncOccurrences(editor, key, pageText(key));
+				});
+				reset();
+				render();
+				refreshStatus();
+				restoreFocus(activeRow, activeLang);
+				notice(editor, text.saved);
+			}).catch(function (error) {
+				// Partial state: keep the grid open, the author sees what is left.
+				saveButton.disabled = false;
+				report(editor, error.message);
+			});
+		}
+
+		/** Put the caret back on the cell that had it before a redraw. */
+		function restoreFocus(rowKey, code) {
+			if (rowKey === null || code === null) return;
+			var inputs = tbody.querySelectorAll('input');
+			for (var i = 0; i < inputs.length; i++) {
+				if (inputs[i].getAttribute('data-row') !== rowKey) continue;
+				if (inputs[i].getAttribute('data-lang') !== code) continue;
+				inputs[i].focus();
+				return;
+			}
+		}
+
+		/* --- events ------------------------------------------------------- */
+
+		function close() {
+			closeTranslationsEditor(editor);
+		}
+
+		function onKeydown(event) {
+			if (event.key !== 'Escape') return;
+			event.preventDefault();
+			event.stopPropagation();
+			if (dirty()) {
+				report(editor, text.unsaved);
+				return;
+			}
+			close();
+		}
+
+		filter.addEventListener('input', render);
+		missingBox.addEventListener('change', render);
+		addButton.addEventListener('click', function () {
+			var values = {};
+			offered.forEach(function (language) {
+				values[language.code] = '';
+			});
+			rows.unshift({original: '', key: '', values: values});
+			filter.value = '';
+			missingBox.checked = false;
+			render();
+			var first = tbody.querySelector('th input');
+			if (first) first.focus();
+		});
+		closeButton.addEventListener('click', close);
+		saveButton.addEventListener('click', saveAll);
+		root.addEventListener('mousedown', function (event) {
+			if (event.target !== root) return;
+			if (dirty()) {
+				report(editor, text.unsaved);
+				return;
+			}
+			close();
+		});
+		doc.addEventListener('keydown', onKeydown, true);
+
+		/* --- mount -------------------------------------------------------- */
+
+		if (doc.head) doc.head.appendChild(style);
+		(doc.body || doc.documentElement).appendChild(root);
+		if (tableRoots) tableRoots.set(editor, {root: root, style: style, keydown: onKeydown, doc: doc, close: close});
+		editor.on('remove', close);
+
+		if (focusKey) {
+			filter.value = focusKey;
+		}
+		render();
+		refreshStatus();
+		filter.focus();
+	}
+
+	/** Remove the overlay of an editor, if any. */
+	function closeTranslationsEditor(editor) {
+		if (!tableRoots) return;
+		var open = tableRoots.get(editor);
+		if (!open) return;
+		if (open.root.parentNode) open.root.parentNode.removeChild(open.root);
+		if (open.style.parentNode) open.style.parentNode.removeChild(open.style);
+		if (open.doc && open.doc.removeEventListener) {
+			open.doc.removeEventListener('keydown', open.keydown, true);
+		}
+		// The editor listener of this opening goes with it: without that, every
+		// opening would leave one behind.
+		if (typeof editor.off === 'function' && open.close) editor.off('remove', open.close);
+		tableRoots.delete(editor);
 	}
 
 	/* ---------------------------------------------------------------------
@@ -687,6 +1504,9 @@
 				}},
 				{label: 'Supprimer la traduction', icon: 'remove', danger: true, run: function () {
 					removeNode(editor, span);
+				}},
+				{label: labels(editor).table, icon: 'browse', run: function () {
+					openTranslationsEditor(editor, String(span.getAttribute('data-key') || ''));
 				}}
 			];
 		}
