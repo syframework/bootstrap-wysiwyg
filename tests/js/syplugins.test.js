@@ -934,6 +934,29 @@ describe('translations editor', () => {
 		expect(root.getAttribute('data-bs-theme')).toBe('dark');
 	});
 
+	it('does not read a value it does not know as a light page', async () => {
+		// `auto` is not a state of `data-bs-theme` — the page resolves it
+		// before paint — and an unknown value is no evidence of a light page:
+		// the skin decides, here the dark one the driver resolved.
+		document.documentElement.setAttribute('data-bs-theme', 'auto');
+
+		try {
+			const root = await openGrid({}, '<p>texte</p>', {skin: 'oxide-dark'});
+			expect(root.getAttribute('data-bs-theme')).toBe('dark');
+		} finally {
+			document.documentElement.removeAttribute('data-bs-theme');
+		}
+	});
+
+	it('keeps a skin that merely contains "dark" out of the dark palette', async () => {
+		// The skin name is compared whole: `mine-darkroom` is not HugeRTE's
+		// `oxide-dark`, and guessing it from a substring painted a palette the
+		// consumer never asked for.
+		const root = await openGrid({}, '<p>texte</p>', {skin: 'mine-darkroom'});
+
+		expect(root.getAttribute('data-bs-theme')).toBe('light');
+	});
+
 	/**
 	 * The CMS edits in its own iframe: `data-bs-theme` does not cross the frame
 	 * boundary, so the grid copies it when it opens — the insertion affordances

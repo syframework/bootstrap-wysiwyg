@@ -931,10 +931,15 @@
 	function overlayTheme(editor, doc) {
 		var root = doc && doc.documentElement;
 		var reported = root && typeof root.getAttribute === 'function' ? root.getAttribute(THEME_ATTRIBUTE) : null;
-		if (reported) return reported === 'dark' ? 'dark' : 'light';
+		// Only the two states Bootstrap paints are read. `auto` is not one of
+		// them — the page resolves it before paint — and any other value is
+		// not evidence of a light page: the skin below is the better answer.
+		if (reported === 'dark' || reported === 'light') return reported;
 		var skin = editor.options && typeof editor.options.get === 'function' ? editor.options.get('skin') : null;
 		if (!skin && typeof editor.getParam === 'function') skin = editor.getParam('skin');
-		return typeof skin === 'string' && skin.indexOf('dark') !== -1 ? 'dark' : 'light';
+		// `oxide-dark` whole, not a substring: a consumer skin whose name
+		// merely contains `dark` is not HugeRTE's dark skin.
+		return skin === 'oxide-dark' ? 'dark' : 'light';
 	}
 
 	/**
