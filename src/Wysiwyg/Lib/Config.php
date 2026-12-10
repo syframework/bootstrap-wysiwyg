@@ -126,6 +126,10 @@ class Config {
 			// drawer floats over the content), `wrap` (rows that grow the bar
 			// in flow), `scrolling` or `floating`.
 			'toolbarMode'     => self::toolbarMode($raw),
+			// UI theme of the editor chrome: `light`, `dark`, or `auto` (follow
+			// the operating system, resolved by the driver at init). The content
+			// is not themed here: an inline editor inherits the page.
+			'theme'           => self::theme($raw),
 
 			// Components
 			'components' => $components,
@@ -257,6 +261,28 @@ class Config {
 			throw new InvalidArgumentException('toolbar-mode must be one of: ' . implode(', ', $allowed));
 		}
 		return $mode;
+	}
+
+	/**
+	 * `theme`: the UI theme of the editor chrome.
+	 *
+	 * HugeRTE ships `skins/ui/oxide` and `skins/ui/oxide-dark`; the driver maps
+	 * this option onto `skin` (`oxide-dark` for `dark`). `auto` is resolved in
+	 * the browser — only it knows the system preference — so the value is passed
+	 * through untouched. A consumer that sets `config.skin` keeps the last word.
+	 *
+	 * @param  array $raw
+	 * @return string light | dark | auto
+	 */
+	private static function theme(array $raw) {
+		$theme = self::nullableString($raw, 'theme');
+		if ($theme === null) return 'light';
+
+		$allowed = ['light', 'dark', 'auto'];
+		if (!in_array($theme, $allowed, true)) {
+			throw new InvalidArgumentException('theme must be one of: ' . implode(', ', $allowed));
+		}
+		return $theme;
 	}
 
 	/**

@@ -81,6 +81,8 @@
 		blocksIndent: false,
 		insertLine: false,
 		toolbarMode: null,
+		// UI theme of the editor chrome: light | dark | auto.
+		theme: 'light',
 		alignClasses: [],
 		// Spacing utilities for the `syspacing` dialog: `{scales, groups}`,
 		// null when the consumer does not want that dialog.
@@ -919,6 +921,18 @@
 				config.toolbar_mode = options.toolbarMode;
 			}
 
+			// UI theme: HugeRTE ships a light and a dark skin, and it reads
+			// `skin` once, at init — there is no runtime switch. `auto` is
+			// therefore resolved here, in the browser, with the same media
+			// query the page uses, which is why an editor rendered on a dark
+			// page never comes up light. A consumer that sets `config.skin`
+			// keeps the last word.
+			if (config.skin === undefined && options.theme === 'dark') {
+				config.skin = 'oxide-dark';
+			} else if (config.skin === undefined && options.theme === 'auto' && prefersDark()) {
+				config.skin = 'oxide-dark';
+			}
+
 			if (config.promotion === undefined) config.promotion = false;
 			if (config.branding === undefined) config.branding = false;
 
@@ -970,6 +984,13 @@
 	 * one. Tests inject a fake one; an unknown or unavailable name is an error,
 	 * never a silent fallback.
 	 */
+	/** System preference, `false` where the browser cannot answer. */
+	function prefersDark() {
+		if (typeof global.matchMedia !== 'function') return false;
+		var query = global.matchMedia('(prefers-color-scheme: dark)');
+		return !!(query && query.matches);
+	}
+
 	function resolveDriver(requested) {
 		if (requested && typeof requested === 'object' && typeof requested.mount === 'function') return requested;
 		if (typeof requested === 'string' && requested !== '' && requested !== 'auto') {
