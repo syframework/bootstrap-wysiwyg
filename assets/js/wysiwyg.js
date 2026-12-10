@@ -97,6 +97,8 @@
 		translateLanguages: [],
 		translateUrl: null,
 		translateLang: null,
+		// `true` only for an endpoint that deletes on an empty value.
+		translateDelete: false,
 		translateLabels: {},
 		guardUnload: true,
 		autosave: {
@@ -821,6 +823,7 @@
 					spacing: options.spacing === null || options.spacing === undefined ? null : clone(options.spacing),
 					translateUrl: options.translateUrl,
 					translateLang: options.translateLang,
+					translateDelete: options.translateDelete,
 					labels: clone(options.translateLabels)
 				};
 				var url = syPluginsUrl(options);

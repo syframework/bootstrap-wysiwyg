@@ -576,6 +576,10 @@
 
 		var original = current ? String(current.getAttribute('data-key') || '') : '';
 
+		// Only an endpoint that reads an empty value as a removal may be sent
+		// one: the CMS endpoint upserts it as an empty translation instead.
+		var canDelete = settings(editor).translateDelete === true;
+
 		// The picker reuses a stored translation. It is useless on an existing
 		// span, whose field is already filled from it.
 		var withPicker = !current && entries.length > 0;
@@ -591,6 +595,17 @@
 		/** Stored value of `key` in the page language, `''` when absent. */
 		function textFor(key) {
 			return session[lang] && typeof session[lang][key] === 'string' ? session[lang][key] : '';
+		}
+
+		/**
+		 * Text the marker shows: the stored value, even empty, else the key.
+		 *
+		 * A consumer whose endpoint stores an empty translation renders nothing,
+		 * so `''` must not fall back to the key here.
+		 */
+		function markerText(key) {
+			if (session[lang] && typeof session[lang][key] === 'string') return session[lang][key];
+			return key;
 		}
 
 		/** Form state, whichever body the dialog currently shows. */
@@ -658,7 +673,7 @@
 			// Removing a translation is an explicit action: an emptied field
 			// stores nothing, it never deletes the row of that language.
 			var buttons = [{type: 'cancel', name: 'cancel', text: 'Annuler'}];
-			if (current && textFor(original) !== '') {
+			if (canDelete && current && textFor(original) !== '') {
 				buttons.push({type: 'custom', name: 'delete', text: text.delete, buttonType: 'secondary'});
 			}
 			// The other languages live in the grid, one click away from here.
@@ -713,26 +728,34 @@
 
 					var value = form.value.trim();
 					// Nothing to store is not a deletion: refuse, and name the
-					// button that removes a translation.
-					if (current && value === '') {
+					// button that removes a translation. A consumer without that
+					// button keeps its historical behaviour — an empty value.
+					if (canDelete && current && value === '') {
 						report(editor, text.empty);
 						return;
 					}
 
 					var stored = textFor(key);
 					var writes = [];
-					if (value !== '' && value !== stored) writes.push({key: key, value: value, code: lang});
+					// Without a Delete button an empty value is a value: it blanks
+					// the translation, as it always did.
+					if (!canDelete && value === '' && stored === '') {
+						// nothing to store, nothing to send
+					} else if (value !== stored) {
+						writes.push({key: key, value: value, code: lang});
+					}
 
 					// Local copy first: the picker, the spans and the text below
 					// read the dictionary, not the network.
 					writes.forEach(function (write) {
 						if (!session[write.code]) session[write.code] = {};
-						session[write.code][write.key] = write.value;
+						if (write.value === '' && canDelete) delete session[write.code][write.key];
+						else session[write.code][write.key] = write.value;
 					});
 
 					// The span shows the page language, never another one: the page
 					// falls back to the site dictionary when it has no translation.
-					var shownText = textFor(key) || key;
+					var shownText = markerText(key);
 					if (current) {
 						current.textContent = shownText;
 					} else {

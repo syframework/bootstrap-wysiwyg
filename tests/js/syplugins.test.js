@@ -381,6 +381,26 @@ describe('translations', () => {
 		expect(serialize()).toBe('<p>{"greeting"} and {"greeting"}</p>');
 	});
 
+	it('stores an empty value when the endpoint cannot delete', async () => {
+		const fetchMock = vi.fn(async () => ({ok: true, status: 200, text: async () => '{"status":"ok"}'}));
+		vi.stubGlobal('fetch', fetchMock);
+		await boot(sy, '<p>{"greeting"}</p>');
+
+		editor.selection.node = editor.getBody().querySelector('span.sytranslate');
+		editor.buttons.sytranslate.onAction();
+		const dialog = editor.dialogs[0];
+		// No `translate-delete`: the CMS endpoint upserts an empty translation,
+		// so the dialog offers neither Delete nor a refusal.
+		expect(dialog.buttons.map((button) => button.name)).toEqual(['cancel', 'save']);
+
+		dialog.onSubmit({getData: () => ({value: ''}), close: vi.fn()});
+		await flush();
+
+		expect(fetchMock.mock.calls.map((call) => call[1].body)).toEqual(['key=greeting&value=&lang=fr']);
+		// The marker follows the stored value: empty, not the key.
+		expect(editor.getBody().querySelector('span.sytranslate').textContent).toBe('');
+	});
+
 	it('ignores an empty key and does not post', async () => {
 		const fetchMock = vi.fn();
 		vi.stubGlobal('fetch', fetchMock);
@@ -530,6 +550,8 @@ describe('place translations', () => {
 		translateLang: 'fr',
 		// The consumer translates the dialog labels (eater.space does).
 		labels: {delete: 'Supprimer', empty: 'La valeur ne peut pas être vide'},
+		// The place endpoint deletes on an empty value.
+		translateDelete: true,
 		translateLanguages: [
 			{code: 'fr', name: 'Français'},
 			{code: 'en', name: 'English'},
@@ -728,6 +750,7 @@ describe('translations editor', () => {
 	const sy = {
 		translateUrl: '/editor/place/translate',
 		translateLang: 'fr',
+		translateDelete: true,
 		labels: {
 			table: 'Toutes les traductions',
 			save: 'Enregistrer',

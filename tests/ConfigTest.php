@@ -642,6 +642,26 @@ class ConfigTest extends TestCase {
 		], $config['translateLanguages']);
 	}
 
+	public function testTranslationDeleteDefaultsToFalse() {
+		$config = Config::resolve($this->options([
+			'assets' => [
+				'engine'    => '/assets/js/wysiwyg.js',
+				'editor-js' => '/hugerte.min.js',
+			],
+		]))->toArray();
+		// Only an endpoint that deletes on an empty value may offer the button.
+		$this->assertFalse($config['translateDelete']);
+
+		$config = Config::resolve($this->options([
+			'assets' => [
+				'engine'    => '/assets/js/wysiwyg.js',
+				'editor-js' => '/hugerte.min.js',
+			],
+			'translate-delete' => true,
+		]))->toArray();
+		$this->assertTrue($config['translateDelete']);
+	}
+
 	public function testMultiLanguageTranslationOptionsDefaultToEmpty() {
 		$config = Config::resolve($this->options([
 			'assets' => [

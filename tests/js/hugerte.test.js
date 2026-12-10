@@ -391,6 +391,20 @@ describe('sy plugins (Lot 3)', () => {
 		expect(init.sy.translateLanguages).toEqual(languages);
 	});
 
+	it('forwards the delete capability of the endpoint', async () => {
+		// One consumer deletes on an empty value (the place editor), the CMS
+		// stores it: the plugin must not guess on its own.
+		const withDelete = start({translateUrl: '/editor/place/translate', translateDelete: true});
+		await withDelete.instance.start();
+		await flush();
+		const without = start({translateUrl: '/api/content-translation'});
+		await without.instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.sy.translateDelete).toBe(true);
+		expect(hugerte.__calls[1].init.sy.translateDelete).toBe(false);
+	});
+
 	it('defaults the multi-language options to empty', async () => {
 		// A consumer that names no language keeps the single `value` field.
 		const {instance} = start({translateUrl: '/editor/place/translate?id=7', config: {toolbar: 'bold'}});
