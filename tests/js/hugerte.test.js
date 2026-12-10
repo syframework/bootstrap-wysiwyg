@@ -405,6 +405,20 @@ describe('sy plugins (Lot 3)', () => {
 		expect(hugerte.__calls[1].init.sy.translateDelete).toBe(false);
 	});
 
+	it('hands the session token to the plugin', async () => {
+		// The translation endpoints compare it on write, like the save path:
+		// a plugin that posts without a token is the one write that would not.
+		const withToken = start({csrf: 'token-1', translateUrl: '/api/content-translation'});
+		await withToken.instance.start();
+		await flush();
+		const without = start({csrf: '', translateUrl: '/api/content-translation'});
+		await without.instance.start();
+		await flush();
+
+		expect(hugerte.__calls[0].init.sy.csrf).toBe('token-1');
+		expect(hugerte.__calls[1].init.sy.csrf).toBe('');
+	});
+
 	it('defaults the multi-language options to empty', async () => {
 		// A consumer that names no language keeps the single `value` field.
 		const {instance} = start({translateUrl: '/editor/place/translate?id=7', config: {toolbar: 'bold'}});

@@ -385,7 +385,20 @@
 		if (window.console && window.console.warn) window.console.warn('SyWysiwyg sytranslate: ' + message);
 	}
 
-	/** POST `key` / `value` (+ `lang`); an empty `value` removes that language. */
+	/**
+	 * CSRF token of the translation writes.
+	 *
+	 * The engine hands the snapshot it carries for its own save path; an
+	 * endpoint that answers `status: ko` with a fresh token has it adopted here,
+	 * so the next write — and the retry of the current one — is accepted.
+	 */
+	function csrfToken(editor) {
+		if (typeof editor.syCsrfToken === 'string' && editor.syCsrfToken !== '') return editor.syCsrfToken;
+		var sy = settings(editor);
+		return typeof sy.csrf === 'string' ? sy.csrf : '';
+	}
+
+	/** POST `key` / `value` / `csrf` (+ `lang`); an empty `value` removes that language. */
 	function persist(editor, key, value, lang, strict) {
 		var sy = settings(editor);
 		if (typeof sy.translateUrl !== 'string' || sy.translateUrl === '') return Promise.resolve(null);
@@ -398,8 +411,26 @@
 		body.append('key', key);
 		body.append('value', value);
 		if (code !== '') body.append('lang', code);
+		var token = csrfToken(editor);
+		if (token !== '') body.append('csrf', token);
 
-		return send(editor, sy.translateUrl, body, strict);
+		// Always strict here: a stale token must come back to this function with
+		// its replacement, not be swallowed into a notification.
+		var request = send(editor, sy.translateUrl, body, true).catch(function (error) {
+			if (!error || error.status !== 'ko' || typeof error.csrf !== 'string') throw error;
+			editor.syCsrfToken = error.csrf;
+			var retried = new URLSearchParams(body);
+			retried.set('csrf', error.csrf);
+			return send(editor, sy.translateUrl, retried, true);
+		});
+
+		// The dialog reports and carries on; the translations editor needs to
+		// know that a write failed before it refreshes its baseline.
+		if (strict) return request;
+		return request.catch(function (error) {
+			report(editor, error.message);
+			return null;
+		});
 	}
 
 	/** Request and error reporting shared by every translation write. */
@@ -417,8 +448,17 @@
 				} catch (error) {
 					data = null;
 				}
+				// A refusal is read before the status code: a stale token answers
+				// `400` with `status: ko` and the replacement token, which
+				// `persist()` adopts and retries (the save path of the engine does
+				// the same at `wysiwyg.js`).
+				if (data && data.status === 'ko') {
+					var refused = new Error(data.message || 'translation refused by the endpoint');
+					refused.status = 'ko';
+					if (typeof data.csrf === 'string' && data.csrf !== '') refused.csrf = data.csrf;
+					throw refused;
+				}
 				if (!response.ok) throw new Error('HTTP ' + response.status + (data && data.message ? ' — ' + data.message : ''));
-				if (data && data.status === 'ko') throw new Error(data.message || 'translation refused by the endpoint');
 				return data;
 			});
 		});

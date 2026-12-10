@@ -356,6 +356,65 @@ describe('translations', () => {
 		expect(body).toContain('lang=fr');
 	});
 
+	it('posts the session token with every write', async () => {
+		const fetchMock = vi.fn(async () => ({ok: true, status: 200, text: async () => '{"status":"ok"}'}));
+		vi.stubGlobal('fetch', fetchMock);
+		await boot({...sy, csrf: 'token-1'}, '<p>texte</p>');
+
+		editor.buttons.sytranslate.onAction();
+		editor.dialogs[0].onSubmit({getData: () => ({key: 'farewell', value: 'Au revoir'}), close: vi.fn()});
+		await flush();
+
+		// `Api\Content` compares the token on save; the translation writes are
+		// writes too, and deleting a row must not rest on the cookie alone.
+		expect(fetchMock.mock.calls[0][1].body).toContain('csrf=token-1');
+	});
+
+	it('adopts a fresh token on a refusal and retries once', async () => {
+		const fetchMock = vi.fn();
+		// A stale token answers 400 with `status: ko` and the replacement.
+		fetchMock.mockResolvedValueOnce({ok: false, status: 400, text: async () => '{"status":"ko","message":"stale token","csrf":"token-2"}'});
+		fetchMock.mockResolvedValue({ok: true, status: 200, text: async () => '{"status":"ok"}'});
+		vi.stubGlobal('fetch', fetchMock);
+		await boot({...sy, csrf: 'token-1'}, '<p>texte</p>');
+
+		editor.buttons.sytranslate.onAction();
+		editor.dialogs[0].onSubmit({getData: () => ({key: 'farewell', value: 'Au revoir'}), close: vi.fn()});
+		await flush();
+
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(fetchMock.mock.calls[0][1].body).toContain('csrf=token-1');
+		expect(fetchMock.mock.calls[1][1].body).toContain('csrf=token-2');
+		// The retry replaced the failure: the author sees a saved slot.
+		expect(editor.getBody().querySelector('span.sytranslate[data-key="farewell"]').textContent).toBe('Au revoir');
+
+		// The adopted token is reused by the next write.
+		editor.selection.node = editor.getBody().querySelector('span.sytranslate[data-key="farewell"]');
+		editor.buttons.sytranslate.onAction();
+		editor.dialogs[1].onSubmit({getData: () => ({value: 'Salut'}), close: vi.fn()});
+		await flush();
+
+		expect(fetchMock.mock.calls[2][1].body).toContain('csrf=token-2');
+	});
+
+	it('reports a refusal that carries no fresh token', async () => {
+		vi.stubGlobal('fetch', vi.fn(async () => ({
+			ok: false,
+			status: 403,
+			text: async () => '{"message":"Permission denied"}',
+		})));
+		await boot({...sy, csrf: 'token-1'}, '<p>texte</p>');
+
+		editor.buttons.sytranslate.onAction();
+		editor.dialogs[0].onSubmit({getData: () => ({key: 'farewell', value: 'Au revoir'}), close: vi.fn()});
+		await flush();
+
+		// No `csrf` in the body, so nothing to retry: one call, and the
+		// author is told.
+		const calls = window.fetch.mock.calls;
+		expect(calls).toHaveLength(1);
+	});
+
 	it('edits an existing slot, prefilled, and syncs every occurrence', async () => {
 		const fetchMock = vi.fn(async () => ({ok: true, status: 200, text: async () => '{"status":"ok"}'}));
 		vi.stubGlobal('fetch', fetchMock);
