@@ -841,37 +841,67 @@
 	/** Overlay of each editor: `WeakMap` so a removed editor leaks nothing. */
 	var tableRoots = typeof WeakMap === 'function' ? new WeakMap() : null;
 
-	/** Style rules of the overlay, built once on the class name. */
+	/**
+	 * Style rules of the overlay, built once on the class name.
+	 *
+	 * The grid is drawn in the content document, which is the page itself in
+	 * inline mode and a frame of its own in the CMS: `syncHostTheme()` reports
+	 * the `data-bs-theme` attribute there, and the overlay carries the value
+	 * `overlayTheme()` resolves. The palette below is therefore two variable
+	 * blocks on one set of rules — a theme is a selector match, not a second
+	 * sheet — and `color-scheme` carries the same choice to what the browser
+	 * paints by itself: scrollbars of the scrolling body, caret and selection
+	 * of the cells.
+	 */
 	function tableStyle() {
 		var cls = '.' + TABLE_CLASS;
+		// The overlay carries the theme itself (`overlayTheme()`), so one selector
+		// serves both cases: a page that declares its theme, and a consumer
+		// whose chrome is dark while its page says nothing.
+		var dark = cls + '[' + THEME_ATTRIBUTE + '="dark"]';
 		return [
-			cls + '{position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;',
-			'padding:2vh 2vw;background:rgba(15,23,42,.45);font:13px/1.4 system-ui,-apple-system,Segoe UI,sans-serif}',
+			cls + '{--sy-tr-scrim:rgba(15,23,42,.45);--sy-tr-surface:#fff;--sy-tr-surface-alt:#f3f4f6;',
+			'--sy-tr-raised:#f9fafb;--sy-tr-field:#fff;--sy-tr-ink:#111827;--sy-tr-muted:#9ca3af;',
+			'--sy-tr-line:#d1d5db;--sy-tr-line-soft:#e5e7eb;--sy-tr-line-faint:#f1f5f9;',
+			'--sy-tr-accent:#2563eb;--sy-tr-warn:#f59e0b;--sy-tr-warn-fill:#fffbeb;',
+			'--sy-tr-danger:#ef4444;--sy-tr-danger-fill:#fef2f2;',
+			'color-scheme:light;position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;',
+			'padding:2vh 2vw;background:var(--sy-tr-scrim);color:var(--sy-tr-ink);',
+			'font:13px/1.4 system-ui,-apple-system,Segoe UI,sans-serif}',
+			dark + '{--sy-tr-scrim:rgba(0,0,0,.62);--sy-tr-surface:#1e293b;',
+			'--sy-tr-surface-alt:#0f172a;--sy-tr-raised:#334155;--sy-tr-field:#0f172a;--sy-tr-ink:#e2e8f0;',
+			'--sy-tr-muted:#94a3b8;--sy-tr-line:#475569;--sy-tr-line-soft:#334155;--sy-tr-line-faint:#293548;',
+			'--sy-tr-warn:#fbbf24;--sy-tr-warn-fill:#42310b;--sy-tr-danger:#f87171;--sy-tr-danger-fill:#43151a;',
+			'color-scheme:dark}',
 			cls + '__panel{display:flex;flex-direction:column;width:min(1200px,96vw);height:min(760px,92vh);overflow:hidden;',
-			'background:#fff;color:#111827;border-radius:8px;box-shadow:0 24px 60px rgba(0,0,0,.35)}',
-			cls + '__bar{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;padding:.6rem .8rem;border-bottom:1px solid #e5e7eb}',
+			'background:var(--sy-tr-surface);color:var(--sy-tr-ink);border-radius:8px;box-shadow:0 24px 60px rgba(0,0,0,.35)}',
+			cls + '__bar{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;padding:.6rem .8rem;',
+			'border-bottom:1px solid var(--sy-tr-line-soft)}',
 			cls + '__bar strong{margin-right:auto}',
-			cls + '__bar input[type=search]{flex:1 1 14rem;min-width:10rem;padding:.3rem .45rem;border:1px solid #d1d5db;border-radius:4px;font:inherit}',
+			cls + '__bar input[type=search]{flex:1 1 14rem;min-width:10rem;padding:.3rem .45rem;font:inherit;',
+			'border:1px solid var(--sy-tr-line);border-radius:4px;background:var(--sy-tr-field);color:var(--sy-tr-ink)}',
 			cls + '__bar label{display:flex;gap:.3rem;align-items:center;white-space:nowrap}',
-			cls + '__bar button{font:inherit;padding:.3rem .6rem;border:1px solid #d1d5db;border-radius:4px;background:#f9fafb;cursor:pointer}',
-			cls + '__bar button.is-primary{background:#2563eb;border-color:#2563eb;color:#fff}',
+			cls + '__bar button{font:inherit;padding:.3rem .6rem;cursor:pointer;color:var(--sy-tr-ink);',
+			'border:1px solid var(--sy-tr-line);border-radius:4px;background:var(--sy-tr-raised)}',
+			cls + '__bar button.is-primary{background:var(--sy-tr-accent);border-color:var(--sy-tr-accent);color:#fff}',
 			cls + '__bar button[disabled]{opacity:.6;cursor:default}',
 			cls + '__body{flex:1 1 auto;overflow:auto}',
 			cls + '__body table{border-collapse:separate;border-spacing:0;width:100%}',
-			cls + '__body thead th{position:sticky;top:0;z-index:3;background:#f3f4f6;text-align:left;white-space:nowrap;',
-			'padding:.4rem .5rem;border-bottom:1px solid #d1d5db;font-weight:600}',
+			cls + '__body thead th{position:sticky;top:0;z-index:3;background:var(--sy-tr-surface-alt);text-align:left;white-space:nowrap;',
+			'padding:.4rem .5rem;border-bottom:1px solid var(--sy-tr-line);font-weight:600}',
 			cls + '__body thead th:first-child{left:0;z-index:4}',
 			cls + '__body tbody th{position:sticky;left:0;z-index:2;display:flex;gap:.25rem;align-items:center;',
-			'background:#fff;text-align:left;padding:.2rem .3rem;border-right:1px solid #e5e7eb;border-bottom:1px solid #f1f5f9}',
-			cls + '__body tbody td{padding:.2rem .3rem;border-bottom:1px solid #f1f5f9}',
-			cls + '__body input{width:100%;box-sizing:border-box;padding:.25rem .35rem;border:1px solid #d1d5db;',
-			'border-radius:4px;font:inherit;background:#fff;color:inherit}',
-			cls + '__body input.is-changed{border-color:#f59e0b;background:#fffbeb}',
-			cls + '__body input.is-cleared{border-color:#ef4444;background:#fef2f2}',
-			cls + '__body input.is-missing{background:#fef2f2}',
+			'background:var(--sy-tr-surface);text-align:left;padding:.2rem .3rem;',
+			'border-right:1px solid var(--sy-tr-line-soft);border-bottom:1px solid var(--sy-tr-line-faint)}',
+			cls + '__body tbody td{padding:.2rem .3rem;border-bottom:1px solid var(--sy-tr-line-faint)}',
+			cls + '__body input{width:100%;box-sizing:border-box;padding:.25rem .35rem;border:1px solid var(--sy-tr-line);',
+			'border-radius:4px;font:inherit;background:var(--sy-tr-field);color:var(--sy-tr-ink)}',
+			cls + '__body input.is-changed{border-color:var(--sy-tr-warn);background:var(--sy-tr-warn-fill)}',
+			cls + '__body input.is-cleared{border-color:var(--sy-tr-danger);background:var(--sy-tr-danger-fill)}',
+			cls + '__body input.is-missing{background:var(--sy-tr-danger-fill)}',
 			cls + '__body th input{flex:1 1 auto;font-weight:600}',
-			cls + '__remove{border:0;background:none;color:#9ca3af;cursor:pointer;font-size:1rem;line-height:1;padding:0 .2rem}',
-			cls + '__remove:hover{color:#ef4444}',
+			cls + '__remove{border:0;background:none;color:var(--sy-tr-muted);cursor:pointer;font-size:1rem;line-height:1;padding:0 .2rem}',
+			cls + '__remove:hover{color:var(--sy-tr-danger)}',
 			cls + '__bar strong{white-space:nowrap}'
 		].join('');
 	}
@@ -884,6 +914,27 @@
 			if (textContent !== undefined && textContent !== null) element.textContent = textContent;
 			return element;
 		};
+	}
+
+	/**
+	 * Theme of an overlay drawn over the content: the grid, the context menu.
+	 *
+	 * `data-bs-theme` on the content document is what the page says, and
+	 * `syncHostTheme()` makes it readable even in a frame. A consumer that
+	 * asked for a dark chrome without theming its page (`theme: 'dark'` in the
+	 * driver) has no such attribute: these overlays are UI drawn over the
+	 * content, so they follow the skin instead of staying light inside a dark
+	 * editor.
+	 *
+	 * @return {string} `dark` or `light`
+	 */
+	function overlayTheme(editor, doc) {
+		var root = doc && doc.documentElement;
+		var reported = root && typeof root.getAttribute === 'function' ? root.getAttribute(THEME_ATTRIBUTE) : null;
+		if (reported) return reported === 'dark' ? 'dark' : 'light';
+		var skin = editor.options && typeof editor.options.get === 'function' ? editor.options.get('skin') : null;
+		if (!skin && typeof editor.getParam === 'function') skin = editor.getParam('skin');
+		return typeof skin === 'string' && skin.indexOf('dark') !== -1 ? 'dark' : 'light';
 	}
 
 	/**
@@ -983,6 +1034,10 @@
 
 		/* --- chrome ------------------------------------------------------- */
 
+		// The palette below is a pair of blocks on `data-bs-theme`: a framed
+		// document does not inherit the attribute of the page.
+		syncHostTheme(doc);
+
 		var style = tableNode(doc)('style');
 		style.setAttribute('data-mce-bogus', 'all');
 		style.textContent = tableStyle();
@@ -992,6 +1047,7 @@
 		root.setAttribute('role', 'dialog');
 		root.setAttribute('aria-modal', 'true');
 		root.setAttribute('aria-label', text.table);
+		root.setAttribute(THEME_ATTRIBUTE, overlayTheme(editor, doc));
 
 		var panel = node('div', TABLE_CLASS + '__panel');
 		var bar = node('div', TABLE_CLASS + '__bar');
@@ -1394,18 +1450,33 @@
 		}
 	}
 
-	function styleMenu(menu, items) {
+	/**
+	 * Colours of the context menu, one palette per theme.
+	 *
+	 * The menu is drawn outside HugeRTE's chrome — the skin does not paint it —
+	 * so it carries its own colours, chosen to sit next to the skin: the same
+	 * dark surfaces as the translations grid, which reads the page palette.
+	 */
+	var MENU_COLORS = {
+		light: {surface: '#fff', ink: '#222', hover: '#f0f0f0', danger: '#a61b29', dangerHover: '#fbe9eb',
+			shadow: 'rgba(34,47,62,.2)', shadowSoft: 'rgba(34,47,62,.15)'},
+		dark: {surface: '#1e293b', ink: '#e2e8f0', hover: '#334155', danger: '#f87171', dangerHover: '#43151a',
+			shadow: 'rgba(0,0,0,.5)', shadowSoft: 'rgba(0,0,0,.4)'}
+	};
+
+	function styleMenu(menu, items, theme) {
+		var colors = MENU_COLORS[theme === 'dark' ? 'dark' : 'light'];
 		menu.style.cssText = 'position:fixed;z-index:2147483000;min-width:190px;padding:0 4px;margin:0;'
-			+ 'background:#fff;border:1px solid rgba(0,0,0,0);border-radius:6px;'
-			+ 'box-shadow:0 0 2px rgba(34,47,62,.2),0 4px 8px rgba(34,47,62,.15);'
+			+ 'background:' + colors.surface + ';border:1px solid rgba(0,0,0,0);border-radius:6px;'
+			+ 'box-shadow:0 0 2px ' + colors.shadow + ',0 4px 8px ' + colors.shadowSoft + ';'
 			+ 'font:400 14px/24px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Oxygen-Sans,Ubuntu,Cantarell,"Helvetica Neue",sans-serif;'
-			+ 'display:block;list-style:none;color:#222';
+			+ 'display:block;list-style:none;color:' + colors.ink;
 		items.forEach(function (button) {
 			button.style.cssText = 'display:flex;align-items:center;gap:8px;width:100%;padding:4px 8px;'
 				+ 'border:0;border-radius:3px;background:transparent;text-align:left;cursor:pointer;'
-				+ 'font:inherit;color:' + (button.dataset.danger === '1' ? '#a61b29' : 'inherit');
+				+ 'font:inherit;color:' + (button.dataset.danger === '1' ? colors.danger : 'inherit');
 			button.addEventListener('mouseenter', function () {
-				button.style.background = button.dataset.danger === '1' ? '#fbe9eb' : '#f0f0f0';
+				button.style.background = button.dataset.danger === '1' ? colors.dangerHover : colors.hover;
 			});
 			button.addEventListener('mouseleave', function () {
 				button.style.background = 'transparent';
@@ -1488,7 +1559,7 @@
 			menu.appendChild(button);
 			return button;
 		});
-		styleMenu(menu, buttons);
+		styleMenu(menu, buttons, overlayTheme(editor, doc));
 		menu.style.display = 'block';
 
 		var view = doc.defaultView || window;
@@ -1649,7 +1720,7 @@
 	 * near-white on a light one. They therefore take their colour from two
 	 * variables, and `data-bs-theme="dark"` swaps them. In inline mode the
 	 * content document *is* the page, so the rule follows the theme by itself,
-	 * live switch included; `syncInsertTheme()` covers the classic / CMS iframe,
+	 * live switch included; `syncHostTheme()` covers the classic / CMS iframe,
 	 * where the attribute does not cross the frame boundary.
 	 *
 	 * The chips ("+", "up") are filled surfaces, so they need the whole palette:
@@ -1789,10 +1860,13 @@
 	 * classic editor — and the CMS, which edits in its own iframe — owns a
 	 * separate document where the attribute does not exist, so the palette
 	 * would stay on the library default. The attribute is copied and never
-	 * owned: the content document keeps no state of its own, and the host
-	 * attribute is what `installInsertLine()` watches for it.
+	 * owned: the content document keeps no state of its own.
+	 *
+	 * Two palettes read it: the insertion affordances and the translations
+	 * grid, which asks for the copy when it opens. `installInsertLine()` is
+	 * what keeps it current while a framed editor stays open.
 	 */
-	function syncInsertTheme(doc) {
+	function syncHostTheme(doc) {
 		if (!doc || doc === document || !doc.documentElement) return;
 		var host = document.documentElement;
 		var theme = host && typeof host.getAttribute === 'function' ? host.getAttribute(THEME_ATTRIBUTE) : null;
@@ -1805,7 +1879,7 @@
 		if (!doc || !doc.head) return;
 		// Before the guard: the palette follows the theme, the style element
 		// itself is written once per document.
-		syncInsertTheme(doc);
+		syncHostTheme(doc);
 		if (doc.getElementById(INSERT_STYLE_ID)) return;
 		var style = doc.createElement('style');
 		style.id = INSERT_STYLE_ID;
@@ -2336,13 +2410,13 @@
 		insertStyle(editor);
 		// A framed editor reloads its content on save: resync the palette then,
 		// since the host theme may have changed meanwhile.
-		editor.on('SetContent', function () { syncInsertTheme(doc); });
+		editor.on('SetContent', function () { syncHostTheme(doc); });
 		// A live switch never reaches the framed document on its own: follow the
 		// host attribute, so the palette changes with the rest of the page
 		// instead of waiting for the next content reload.
 		var themeObserver = null;
 		if (doc !== document && typeof MutationObserver === 'function' && document.documentElement) {
-			themeObserver = new MutationObserver(function () { syncInsertTheme(doc); });
+			themeObserver = new MutationObserver(function () { syncHostTheme(doc); });
 			themeObserver.observe(document.documentElement, {attributes: true, attributeFilter: [THEME_ATTRIBUTE]});
 		}
 

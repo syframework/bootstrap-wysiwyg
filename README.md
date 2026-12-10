@@ -311,6 +311,10 @@ translations therefore get a small menu owned by the plugin (created while it
 is shown, `data-mce-bogus="all"`, so it never reaches the saved content), with
 *Modifier / Supprimer* entries. Editable text keeps the native menu.
 
+HugeRTE's skin does not paint that menu — the plugin draws it — so it carries
+its own palette (`MENU_COLORS`): light, or dark, from the same theme the
+translations grid resolves.
+
 Two HugeRTE pitfalls this dialog had to work around: a dialog dropdown is a
 `selectbox` (a `select` item throws *The chosen schema did not exist* and no
 dialog appears), and `editor.getBody()` is still `null` in a plugin
@@ -338,6 +342,33 @@ live switch reaches the frame, and `SetContent` refreshes it after a reload. A
 frame opened on a dark page is dark, and turning the page dark turns the frame
 dark too. A project that themes its page another way simply overrides the four
 variables in its own stylesheet.
+
+#### Translations grid
+
+*All the translations* — the footer button of the translation dialog — opens
+the whole dictionary: one row per key, one column per language, a frozen header
+row and key column, a filter matching keys and values with accents folded, and a
+*missing only* switch. No dialog body can carry that: HugeRTE has no table
+widget, and the fields of an `htmlpanel` never reach `api.getData()`. The grid
+is therefore an overlay drawn in the content document, `data-mce-bogus="all"`,
+and the sheet that paints it is removed when it closes.
+
+That sheet carries two palettes on `--sy-tr-*` variables, like the insertion
+affordances:
+
+```css
+.sy-wysiwyg-translations{--sy-tr-surface:#fff;…;color-scheme:light}
+.sy-wysiwyg-translations[data-bs-theme="dark"]{--sy-tr-surface:#1e293b;…;color-scheme:dark}
+```
+
+The overlay carries the theme it resolved on itself, so the dark block is a
+selector match and never a second sheet. The theme is the page's
+`data-bs-theme` when there is one — `syncHostTheme()` reports it in a CMS frame,
+where the attribute does not cross the boundary — and otherwise the skin of the
+editor, so a consumer that asked for a dark chrome over an unthemed page
+(`theme: 'dark'`) does not get a white panel inside a dark editor.
+`color-scheme` hands the same choice to what the browser paints by itself:
+scrollbars of the scrolling body, caret and selection of the cells.
 
 ### Templates
 
