@@ -840,8 +840,8 @@ describe('translations editor', () => {
 	}
 
 	/** Boot, then reach the grid the way the author does: the dialog button. */
-	async function openGrid(overrides = {}, html = '<p>texte</p>') {
-		await boot({...sy, ...overrides}, html);
+	async function openGrid(overrides = {}, html = '<p>texte</p>', initOptions = {}) {
+		await boot({...sy, ...overrides}, html, {}, initOptions);
 		editor.buttons.sytranslate.onAction();
 		editor.dialogs[0].onAction({close: vi.fn()}, {name: 'table'});
 		return document.querySelector('.sy-wysiwyg-translations');
@@ -878,6 +878,85 @@ describe('translations editor', () => {
 		const style = document.head.querySelector('style[data-mce-bogus="all"]');
 		expect(style.textContent).toContain('position:sticky');
 		expect(style.textContent).toContain('overflow:auto');
+	});
+
+	it('carries a light and a dark palette instead of fixed greys', async () => {
+		await openGrid();
+
+		const style = document.head.querySelector('style[data-mce-bogus="all"]');
+		const css = style.textContent;
+
+		// One set of rules, two variable blocks: the theme is a selector on the
+		// overlay itself, the same attribute the page carries.
+		expect(css).toContain('--sy-tr-surface:#fff');
+		expect(css).toContain('.sy-wysiwyg-translations[data-bs-theme="dark"]{');
+		expect(css).toContain('--sy-tr-surface:#1e293b');
+		expect(css).toContain('background:var(--sy-tr-surface)');
+		expect(css).toContain('color-scheme:dark');
+		// No surface is painted in a fixed light grey any more; the only literal
+		// left is the label of the primary button, legible on both accents.
+		expect(css).not.toContain('background:#fff');
+		expect(css).not.toContain('background:#f9fafb');
+		// Every rule of the sheet is a rule: a swallowed declaration would
+		// leave the grid half painted, and a parser tolerates what it drops.
+		const rules = Array.from(style.sheet.cssRules);
+		expect(rules.length).toBeGreaterThan(20);
+		expect(rules.filter((rule) => !rule.selectorText)).toEqual([]);
+		// Whatever the parser accepts, parentheses balance in a sheet this
+		// size only if no `var(`/`rgba(` is left open — the typo above.
+		const parens = (text) => (text.match(/\(/g) || []).length - (text.match(/\)/g) || []).length;
+		expect(parens(css)).toBe(0);
+	});
+
+	it('takes the theme the page declares', async () => {
+		document.documentElement.setAttribute('data-bs-theme', 'dark');
+
+		try {
+			expect((await openGrid()).getAttribute('data-bs-theme')).toBe('dark');
+		} finally {
+			document.documentElement.removeAttribute('data-bs-theme');
+		}
+	});
+
+	it('stays light on a page that declares nothing', async () => {
+		expect((await openGrid()).getAttribute('data-bs-theme')).toBe('light');
+	});
+
+	/**
+	 * A consumer that asked for a dark chrome without theming its page
+	 * (`theme: 'dark'` in the driver, no `data-bs-theme` anywhere): the grid is
+	 * UI drawn over the content, so it follows the skin instead of staying a
+	 * white panel inside a dark editor.
+	 */
+	it('falls back on the skin of the editor', async () => {
+		const root = await openGrid({}, '<p>texte</p>', {skin: 'oxide-dark'});
+
+		expect(root.getAttribute('data-bs-theme')).toBe('dark');
+	});
+
+	/**
+	 * The CMS edits in its own iframe: `data-bs-theme` does not cross the frame
+	 * boundary, so the grid copies it when it opens — the insertion affordances
+	 * keep it current, and a CMS may well have none of them.
+	 */
+	it('reports the page theme into a framed content document', async () => {
+		document.documentElement.setAttribute('data-bs-theme', 'dark');
+		const frame = document.implementation.createHTMLDocument('cms');
+
+		try {
+			await boot({...sy}, '<p>texte</p>', {doc: frame});
+			editor.buttons.sytranslate.onAction();
+			editor.dialogs[0].onAction({close: vi.fn()}, {name: 'table'});
+
+			expect(frame.documentElement.getAttribute('data-bs-theme')).toBe('dark');
+			// The sheet is drawn in the frame, next to the grid it paints, and
+			// the grid carries the theme on itself.
+			expect(frame.head.querySelector('style[data-mce-bogus="all"]').textContent)
+				.toContain('.sy-wysiwyg-translations[data-bs-theme="dark"]{');
+			expect(frame.querySelector('.sy-wysiwyg-translations').getAttribute('data-bs-theme')).toBe('dark');
+		} finally {
+			document.documentElement.removeAttribute('data-bs-theme');
+		}
 	});
 
 	it('filters rows on the key and on any language, accents folded', async () => {
@@ -1296,6 +1375,26 @@ describe('component dialog', () => {
 		// Le menu n'existe que le temps de son affichage.
 		expect(document.querySelector('.sy-wysiwyg-menu')).toBeNull();
 		expect(serialize()).not.toContain('sy-wysiwyg-menu');
+	});
+
+	it('paints the menu dark on a dark page, danger entry included', async () => {
+		document.documentElement.setAttribute('data-bs-theme', 'dark');
+		stubFetch();
+
+		try {
+			await boot(sy, '<p>page</p><div data-sycomponent="Contact" data-sycomponent-args="">{CONTACT_FORM}</div>');
+
+			editor.getBody().querySelector('[data-sycomponent]')
+				.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 40, clientY: 60}));
+
+			const menu = document.querySelector('.sy-wysiwyg-menu');
+			expect(menu.style.backgroundColor).toBe('rgb(30, 41, 59)');
+			// The skin does not paint this menu: it carries its own palette, so
+			// the destructive entry needs a red that holds on that surface.
+			expect(menu.querySelectorAll('button')[1].style.color).toBe('rgb(248, 113, 113)');
+		} finally {
+			document.documentElement.removeAttribute('data-bs-theme');
+		}
 	});
 
 	it('keeps the native menu on editable text', async () => {
