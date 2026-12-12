@@ -76,29 +76,55 @@
 	/* ---------------------------------------------------------------------
 	 * data-sylock : attributes and fully locked blocks.
 	 *
-	 * `attributes` snapshots the attributes only; every other value (including
+	 * `attributes` snapshots the attributes of the block **and of its whole
+	 * subtree**, like the CKEditor 4 widget did: an accordion is one block, not
+	 * a collection of elements to lock one by one. Every other value (including
 	 * the bare attribute left by the CKEditor 4 content) locks the whole block.
 	 * ------------------------------------------------------------------ */
 
-	/** Element attributes minus the working one. */
+	/** Attributes owned by the editor: never snapshotted, never written back. */
+	var ARTEFACTS = {
+		'contenteditable': true,
+		'spellcheck': true
+	};
+
+	/** Element attributes minus the working ones. */
 	function snapshotAttributes(node) {
 		var attrs = {};
 		Array.prototype.forEach.call(node.attributes, function (attribute) {
 			if (attribute.name === 'data-sylock-attributes') return;
+			// `data-mce-*` is the editor talking to itself (style mirror of a
+			// link, selection marker, bogus marker): freezing it would save it.
+			if (attribute.name.indexOf('data-mce-') === 0) return;
+			if (ARTEFACTS[attribute.name]) return;
 			attrs[attribute.name] = attribute.value;
 		});
 		return attrs;
 	}
 
 	/**
-	 * Snapshot every `[data-sylock="attributes"]` block.
+	 * Snapshot every `[data-sylock="attributes"]` block, subtree included.
 	 *
-	 * `querySelectorAll` is flat, so a lock nested in another one (a link in an
-	 * accordion panel) gets its own snapshot without any recursion.
+	 * The CKEditor 4 widget stored the attributes of every descendant, so one
+	 * lock on the container was enough: an accordion kept the `href` and the
+	 * `data-bs-*` of its links and panels while the editor rewrote them. The
+	 * port snapshotted the carrier only, which silently changed the contract —
+	 * an author then has to repeat the lock on every element whose attributes
+	 * matter, and forget one leaves a section that no longer opens. Every
+	 * descendant carries its own snapshot, so restoring walks the same tree.
 	 */
 	function storeAttributes(root) {
-		Array.prototype.forEach.call(root.querySelectorAll('[data-sylock="attributes"]'), function (node) {
-			node.setAttribute('data-sylock-attributes', JSON.stringify(snapshotAttributes(node)));
+		Array.prototype.forEach.call(root.querySelectorAll('[data-sylock="attributes"]'), snapshotTree);
+	}
+
+	/** Snapshot `node` and its descendants; a full lock stops the descent. */
+	function snapshotTree(node) {
+		node.setAttribute('data-sylock-attributes', JSON.stringify(snapshotAttributes(node)));
+		Array.prototype.forEach.call(node.children, function (child) {
+			var lock = child.getAttribute('data-sylock');
+			// A full lock is saved verbatim, its subtree never needs a snapshot.
+			if (lock !== null && lock !== 'attributes') return;
+			snapshotTree(child);
 		});
 	}
 

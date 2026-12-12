@@ -259,13 +259,20 @@ slots, rendered HTML, translations, `translate-url`, `translate-lang`, labels.
 |---|---|---|
 | `<div data-sycomponent="Contact">{CONTACT}</div>` | the rendered HTML, `contenteditable="false"` | the `{CONTACT}` slot, exactly as received |
 | `{"key"}` | `<span class="sytranslate" data-key="key">value</span>` | `{"key"}` |
-| `data-sylock="attributes"` | a snapshot in `data-sylock-attributes`, editing allowed inside | the original attributes |
+| `data-sylock="attributes"` | a snapshot in `data-sylock-attributes` on the block **and its whole subtree**, editing allowed inside | the original attributes of the subtree |
 | `data-sylock="html"` | `contenteditable="false"`, `.mceNonEditable` | the whole block, verbatim |
 | `data-sylock` (no value, or any value but `attributes`) | `contenteditable="false"`, `.mceNonEditable` | the whole block, verbatim |
 
 `data-sylock="html"` and the bare `data-sylock` are the same full lock: the
 explicit value is the documented one, the bare attribute is the CKEditor 4
 form kept for stored content. Any other value locks the block too.
+
+`data-sylock="attributes"` covers the subtree, as the CKEditor 4 widget did:
+one lock on an accordion is enough, its links and panels keep `href` and
+`data-bs-*` while the editor rewrites them. Every descendant carries its own
+snapshot, so the descent stops on a full lock (saved verbatim, nothing to
+store). Editing artefacts (`contenteditable`, `spellcheck`, `data-mce-*`) are
+never snapshotted nor written back.
 
 **A full lock is opaque for the engine.** HugeRTE rewrites whatever it parses:
 with `valid_elements` / `custom_elements` a custom element still loses its

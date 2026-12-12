@@ -98,6 +98,61 @@ describe('data-sylock="attributes"', () => {
 		expect(serialize()).toContain('<p>edited panel</p>');
 	});
 
+	// The CKEditor 4 widget stored the attributes of every descendant: one lock
+	// on the container was enough. The port snapshotted the carrier only, so an
+	// accordion lost the `href` and the `data-bs-*` of its own links and panels.
+	it('protects the attributes of the whole subtree', async () => {
+		await boot({},
+			'<div class="accordion" id="accordion-menu" data-sylock="attributes">'
+			+ '<a href="#collapse0" data-bs-toggle="collapse" class="d-block">Entrées</a>'
+			+ '<div id="collapse0" class="collapse" data-bs-parent="#accordion-menu"><p>panel</p></div></div>');
+
+		const block = editor.getBody().querySelector('[data-sylock]');
+		const link = editor.getBody().querySelector('a');
+		const panel = editor.getBody().querySelector('#collapse0');
+
+		// What the editor does to attributes it does not know.
+		link.setAttribute('href', 'javascript:void(0)');
+		link.removeAttribute('data-bs-toggle');
+		panel.setAttribute('data-bs-parent', '#nowhere');
+		panel.setAttribute('class', 'collapse show');
+
+		const html = serialize();
+
+		expect(html).toContain('href="#collapse0"');
+		expect(html).toContain('data-bs-toggle="collapse"');
+		expect(html).toContain('data-bs-parent="#accordion-menu"');
+		expect(html).toContain('id="collapse0"');
+		expect(html).not.toContain('javascript:void(0)');
+		expect(html).not.toContain('#nowhere');
+		expect(html).not.toContain('collapse show');
+		expect(html).not.toContain('data-sylock-attributes');
+	});
+
+	it('never saves an editing artefact from the subtree', async () => {
+		await boot({}, '<div class="accordion" data-sylock="attributes"><p>panel</p></div>');
+
+		const paragraph = editor.getBody().querySelector('p');
+		paragraph.setAttribute('data-mce-style', 'color: red');
+		paragraph.setAttribute('contenteditable', 'true');
+
+		const html = serialize();
+
+		expect(html).toContain('<p>panel</p>');
+		expect(html).not.toContain('data-mce-style');
+		expect(html).not.toContain('contenteditable');
+	});
+
+	it('leaves the subtree of a nested full lock alone', async () => {
+		await boot({},
+			'<div data-sylock="attributes" data-a="1">'
+			+ '<div data-sylock="html"><template><p>vue</p></template></div></div>');
+
+		const full = editor.getBody().querySelector('[data-sylock="html"]');
+
+		expect(full.hasAttribute('data-sylock-attributes')).toBe(false);
+	});
+
 	it('snapshots a lock nested in another one', async () => {
 		await boot({},
 			'<div data-sylock="attributes" data-a="1">'
